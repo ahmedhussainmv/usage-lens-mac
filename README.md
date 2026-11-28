@@ -14,13 +14,13 @@ A private, native macOS app that shows how much you use **Codex** and **Claude C
 
 ## Install
 
-Download the zip for your Mac from the [latest release](../../releases/latest) (Apple Silicon or Intel), unzip it, and drag **Usage Lens** to Applications. Compare the file's SHA-256 with `SHA256SUMS.txt` on the release page:
+Download the DMG for your Mac from the [latest release](../../releases/latest) (Apple Silicon or Intel), open it, and drag **Usage Lens** to Applications. Compare the file's SHA-256 with `SHA256SUMS-DMG.txt` on the release page:
 
 ```sh
-shasum -a 256 Usage-Lens-macOS-arm64.zip
+shasum -a 256 Usage-Lens-macOS-arm64.dmg
 ```
 
-The app is signed ad hoc and not notarized, so macOS asks you to confirm the first launch. Open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway** (on older macOS: right-click the app and choose Open). Building from source, below, avoids this.
+The version 0.2.0 DMG downloads and the apps inside are signed by AFIRINGE and notarized by Apple. The original ZIP files on that release were published earlier and are not notarized. See [signing setup](NOTARIZATION.md) for release details.
 
 Requires macOS 12 or later.
 

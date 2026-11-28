@@ -22,15 +22,21 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked
       - run: ./build-app.sh
-      - name: Sign and notarize (only when the signing secrets are configured)
-        if: env.MACOS_CERT_P12 != ''
-        run: ./scripts/sign-and-notarize.sh "dist/Usage Lens.app"
-      - name: Package
-        run: ditto -c -k --keepParent "dist/Usage Lens.app" "Usage-Lens-macOS-${{ matrix.arch }}.zip"
+      - name: Sign, notarize, and package
+        run: |
+          dmg="Usage-Lens-macOS-${{ matrix.arch }}.dmg"
+          if [[ -z "$MACOS_CERT_P12" ]]; then
+            echo "::error::Release signing is not configured. See NOTARIZATION.md."
+            exit 1
+          fi
+          ./scripts/sign-and-notarize.sh "dist/Usage Lens.app" "$dmg"
+          ditto -c -k --keepParent "dist/Usage Lens.app" "Usage-Lens-macOS-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.arch }}
-          path: Usage-Lens-macOS-*.zip
+          path: |
+            Usage-Lens-macOS-*.zip
+            Usage-Lens-macOS-*.dmg
   release:
     needs: build
     runs-on: ubuntu-latest
@@ -44,4 +50,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Usage-Lens-macOS-*.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes Usage-Lens-macOS-*.zip SHA256SUMS.txt
+          sha256sum Usage-Lens-macOS-*.dmg > SHA256SUMS-DMG.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes Usage-Lens-macOS-*.zip Usage-Lens-macOS-*.dmg SHA256SUMS.txt SHA256SUMS-DMG.txt
