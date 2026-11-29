@@ -75,6 +75,13 @@ pub fn dispatch(request: &Value) -> Result<Value> {
             let widget_ok = widget(&conn, request);
             Ok(json!({"scan":scan,"pricing_ok":pricing_ok,"widget_ok":widget_ok}))
         }
+        "preferences" => {
+            if demo_mode && !db.exists() {
+                demo::seed(&db)?;
+            }
+            let conn = store::open(&db)?;
+            Ok(json!({"appearance":store::setting(&conn,"appearance")?.unwrap_or_else(||"auto".into())}))
+        }
         "summary" => {
             if demo_mode && !db.exists() {
                 demo::seed(&db)?;

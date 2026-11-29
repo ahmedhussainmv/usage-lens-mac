@@ -58,6 +58,18 @@ fn bridge_rejects_invalid_filters_and_does_not_hide_errors() {
 }
 
 #[test]
+fn appearance_preference_can_load_and_save_without_loading_a_report() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("usage.sqlite");
+    let request = json!({"operation":"preferences","database":db});
+    assert_eq!(bridge::dispatch(&request).unwrap()["appearance"], "auto");
+    bridge::dispatch(&json!({"operation":"set_setting","database":db,"key":"appearance","value":"dark"})).unwrap();
+    assert_eq!(bridge::dispatch(&request).unwrap()["appearance"], "dark");
+    assert!(bridge::dispatch(&json!({"operation":"set_setting","database":db,"key":"appearance","value":"invalid"})).is_err());
+    assert_eq!(bridge::dispatch(&request).unwrap()["appearance"], "dark");
+}
+
+#[test]
 fn reports_include_projects_beyond_the_old_top_500_limit() {
     let dir = TempDir::new().unwrap();
     let db = dir.path().join("usage.sqlite");

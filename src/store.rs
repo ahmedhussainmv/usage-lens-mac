@@ -324,9 +324,16 @@ pub fn query(conn: &Connection, filter: &Filter) -> Result<Summary> {
             dest.push(row?);
         }
     }
-    let mut stmt=conn.prepare("SELECT date(e.ts,'unixepoch','localtime') AS day, SUM(e.uncached+e.cache_read+e.cache_write+e.output)
-        FROM categorized_events_v2 e WHERE e.ts IS NOT NULL AND (?1='both' OR e.source=?1) AND (?2 IS NULL OR e.ts>=?2) AND (?3='all' OR e.category=?3)
-        AND date(e.ts,'unixepoch','localtime')>=date('now','localtime','-13 days') GROUP BY day")?;
+    // Convert the 14 local day boundaries once, rather than converting every event's
+    // timestamp. The event_time index can then select the records for each day.
+    let mut stmt=conn.prepare("WITH RECURSIVE days(day) AS (
+        SELECT date('now','localtime','-13 days')
+        UNION ALL SELECT date(day,'+1 day') FROM days WHERE day<date('now','localtime')
+        ) SELECT d.day, SUM(e.uncached+e.cache_read+e.cache_write+e.output)
+        FROM days d JOIN categorized_events_v2 e
+          ON e.ts>=unixepoch(d.day,'utc') AND e.ts<unixepoch(d.day,'+1 day','utc')
+        WHERE (?1='both' OR e.source=?1) AND (?2 IS NULL OR e.ts>=?2) AND (?3='all' OR e.category=?3)
+        GROUP BY d.day")?;
     let daily: HashMap<String, i64> = stmt
         .query_map(params![filter.source, filter.since, filter.category], |r| {
             Ok((r.get(0)?, r.get(1)?))

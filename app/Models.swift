@@ -89,6 +89,7 @@ struct ScanInfo: Decodable {
 }
 struct ScanResult: Decodable { let scan: ScanInfo; let pricingOk: Bool; let widgetOk: Bool }
 struct OperationResult: Decodable { let widgetOk: Bool?; let accepted: Int? }
+struct Preferences: Decodable { let appearance: String }
 struct RateUpdateResult: Decodable {
     let added: Int
     let updated: Int
@@ -146,8 +147,9 @@ struct LocalEngine {
 }
 
 final class UsageModel: ObservableObject {
-    let engine = LocalEngine()
+    let engine: LocalEngine
     @Published var dashboard: Dashboard?
+    @Published private(set) var appearance = "auto"
     @Published var source = "both"
     @Published var category = "all"
     @Published var period = "all"
@@ -159,9 +161,17 @@ final class UsageModel: ObservableObject {
     @Published var updateNote = ""
     @Published var availableRelease: ReleaseInfo?
     @Published var rateNote = ""
+    private let reportQueue = DispatchQueue(label: "usage-lens.report", qos: .utility)
+    private let settingsQueue = DispatchQueue(label: "usage-lens.settings", qos: .utility)
+    private let generationLock = NSLock()
     private var generation = 0
+    private var appearanceGeneration = 0
+    private var savedAppearance = "auto"
+    private var preferencesRequested = false
     private var started = false
     private var checkedAutomaticUpdate = false
+
+    init(engine: LocalEngine = LocalEngine()) { self.engine = engine }
 
     var filter: [String: Any] {
         var result: [String: Any] = ["source": source, "category": category]
@@ -173,16 +183,29 @@ final class UsageModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        if !engine.demo && FileManager.default.fileExists(atPath: engine.database) { reload() }
+        if !engine.demo && FileManager.default.fileExists(atPath: engine.database) {
+            loadPreferences()
+            reload()
+        }
         refresh()
     }
     func reload() {
+        generationLock.lock()
         generation += 1
-        let current = generation, filter = self.filter, engine = self.engine
-        DispatchQueue.global(qos: .utility).async {
+        let current = generation
+        generationLock.unlock()
+        let filter = self.filter, engine = self.engine
+        reportQueue.async {
+            self.generationLock.lock()
+            let needed = current == self.generation
+            self.generationLock.unlock()
+            guard needed else { return }
             let result = Result { try engine.call("summary", filter, as: Dashboard.self) }
             DispatchQueue.main.async {
-                guard current == self.generation else { return }
+                self.generationLock.lock()
+                let stillNeeded = current == self.generation
+                self.generationLock.unlock()
+                guard stillNeeded else { return }
                 switch result {
                 case .success(let value):
                     self.dashboard = value
@@ -219,6 +242,7 @@ final class UsageModel: ObservableObject {
                     self.error = nil
                     let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
                     self.status = engine.demo ? "Demo data · nothing is read from this Mac" : "Updated \(stamp) · " + (notes.isEmpty ? "Local only" : notes.joined(separator: " · "))
+                    self.loadPreferences()
                     self.reloadWidgets()
                     self.reload()
                 case .failure(let error): self.error = error.localizedDescription; self.status = "Could not refresh local history"
@@ -252,6 +276,48 @@ final class UsageModel: ObservableObject {
         action("accept_suggestions", ["choices": items.map(\.choice)], finished: finished)
     }
     func setDefault(_ category: String) { action("set_default", ["category": category]) }
+    private func applyAppearance(_ value: String) {
+        appearance = value
+        switch value {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+    private func loadPreferences() {
+        guard !preferencesRequested else { return }
+        preferencesRequested = true
+        let current = appearanceGeneration, engine = self.engine
+        settingsQueue.async {
+            let result = Result { try engine.call("preferences", as: Preferences.self) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let preferences):
+                    guard let preferences else { return }
+                    self.savedAppearance = preferences.appearance
+                    if current == self.appearanceGeneration { self.applyAppearance(preferences.appearance) }
+                case .failure(let error): self.error = error.localizedDescription
+                }
+            }
+        }
+    }
+    func setAppearance(_ value: String) {
+        guard ["auto", "light", "dark"].contains(value), value != appearance else { return }
+        appearanceGeneration += 1
+        let current = appearanceGeneration, engine = self.engine
+        applyAppearance(value)
+        settingsQueue.async {
+            let result = Result { try engine.call("set_setting", ["key": "appearance", "value": value], as: OperationResult.self) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success: self.savedAppearance = value
+                case .failure(let error):
+                    if current == self.appearanceGeneration { self.applyAppearance(self.savedAppearance) }
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
     func setting(_ key: String, _ value: String) { action("set_setting", ["key": key, "value": value]) }
     func saveRate(source: String, model: String, input: String, read: String, write: String, output: String) {
         guard let i = Double(input), let r = Double(read), let w = Double(write), let o = Double(output),

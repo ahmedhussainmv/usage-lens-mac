@@ -110,14 +110,14 @@ struct Sidebar: View {
             Spacer()
             if collapsed {
                 Menu {
-                    Button("Automatic") { model.setting("appearance", "auto") }
-                    Button("Light") { model.setting("appearance", "light") }
-                    Button("Dark") { model.setting("appearance", "dark") }
+                    Button("Automatic") { model.setAppearance("auto") }
+                    Button("Light") { model.setAppearance("light") }
+                    Button("Dark") { model.setAppearance("dark") }
                 } label: { Image(systemName: "circle.lefthalf.filled").frame(maxWidth: .infinity) }
                     .menuStyle(.borderlessButton).help("Appearance").padding(.bottom, 18)
             } else {
                 Text("APPEARANCE").font(.caption2.bold()).foregroundColor(.secondary).padding(.horizontal, 20)
-                Picker("Appearance", selection: Binding(get: { model.dashboard?.appearance ?? "auto" }, set: { model.setting("appearance", $0) })) {
+                Picker("Appearance", selection: Binding(get: { model.appearance }, set: { model.setAppearance($0) })) {
                     Text("Auto").tag("auto"); Text("Light").tag("light"); Text("Dark").tag("dark")
                 }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.top, 7)
                 Label("Local to this Mac", systemImage: "circle.fill").font(.caption).foregroundColor(.secondary)
@@ -149,7 +149,7 @@ struct FilterBar: View {
 }
 
 struct MainView: View {
-    @StateObject private var model = UsageModel()
+    @StateObject private var model: UsageModel
     @State private var page: Page = .overview
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @State private var search = ""
@@ -158,13 +158,14 @@ struct MainView: View {
     @State private var rateSearch = ""
     @FocusState private var searchFocused: Bool
     private let timer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
-    init(initialPage: Page = .overview, initialSearch: String = "") {
+    init(initialPage: Page = .overview, initialSearch: String = "", model: UsageModel = UsageModel()) {
+        _model = StateObject(wrappedValue: model)
         _page = State(initialValue: initialPage)
         _search = State(initialValue: initialSearch)
     }
     var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var scheme: ColorScheme? {
-        switch model.dashboard?.appearance { case "light": return .light; case "dark": return .dark; default: return nil }
+        switch model.appearance { case "light": return .light; case "dark": return .dark; default: return nil }
     }
     var body: some View {
         HStack(spacing: 0) {

@@ -76,9 +76,13 @@ pub fn build(conn: &Connection) -> Result<WidgetSnapshot> {
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)),
     )?;
     let daily: HashMap<String, i64> = {
-        let mut statement = tx.prepare("SELECT date(e.ts,'unixepoch','localtime') AS day, SUM(e.uncached+e.cache_read+e.cache_write+e.output)
-            FROM categorized_events_v2 e WHERE e.ts IS NOT NULL AND e.ts >= unixepoch('now','start of day','localtime','-14 days','utc')
-            GROUP BY day")?;
+        let mut statement = tx.prepare("WITH RECURSIVE days(day) AS (
+            SELECT date('now','localtime','-13 days')
+            UNION ALL SELECT date(day,'+1 day') FROM days WHERE day<date('now','localtime')
+            ) SELECT d.day, SUM(e.uncached+e.cache_read+e.cache_write+e.output)
+            FROM days d JOIN categorized_events_v2 e
+              ON e.ts>=unixepoch(d.day,'utc') AND e.ts<unixepoch(d.day,'+1 day','utc')
+            GROUP BY d.day")?;
         let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };

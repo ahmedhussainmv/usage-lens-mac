@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+- Fixed immediate light, dark and system appearance changes.
+- Sped up daily usage charts and reduced overlapping report work.
+
 ## 0.4.0
 - Rebuilt the native Mac interface in SwiftUI.
 - Added local Work and Personal project suggestions, with individual and bulk review.
