@@ -31,7 +31,7 @@ struct ProjectsPage: View {
             HStack {
                 TextField("Search projects", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 300)
                 Spacer()
-                Button { model.exportReport() } label: { HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export CSV") } }.buttonStyle(ToolbarButtonStyle())
+                Button { model.exportReport() } label: { HStack(spacing: 5) { Image(systemName: "square.and.arrow.up"); Text("Export CSV") } }.buttonStyle(.bordered)
             }
             Card {
                 VStack(alignment: .leading, spacing: 12) {

@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod collector;
 pub mod demo;
+pub mod folder_rules;
 pub mod pricing;
 pub mod store;
 pub mod suggestions;

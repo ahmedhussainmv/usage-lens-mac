@@ -64,6 +64,16 @@ pub fn open(path: &Path) -> Result<Connection> {
           PRIMARY KEY(source,project,hint)
         );
         CREATE TABLE IF NOT EXISTS project_hint_files (id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS folder_rules (
+          path TEXT PRIMARY KEY, category TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS folder_hints (
+          revision INTEGER NOT NULL, source TEXT NOT NULL, project TEXT NOT NULL, hint TEXT NOT NULL,
+          PRIMARY KEY(revision,source,project,hint)
+        );
+        CREATE TABLE IF NOT EXISTS folder_hint_files (
+          revision INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY(revision,id)
+        );
         CREATE VIEW IF NOT EXISTS effective_events_v2 AS
           SELECT e.* FROM events e WHERE e.kind != 'legacy' OR NOT EXISTS
           (SELECT 1 FROM events s WHERE s.source=e.source AND s.thread=e.thread

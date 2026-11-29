@@ -1,8 +1,9 @@
 import SwiftUI
 import Combine
+import AppKit
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", insights = "Insights", models = "Models & effort", projects = "Projects", rates = "Rates", about = "About & updates"
+    case overview = "Overview", insights = "Insights", models = "Models & effort", projects = "Projects", folders = "Project folders", rates = "Rates", about = "About & updates"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -10,6 +11,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .insights: return "chart.xyaxis.line"
         case .models: return "cpu"
         case .projects: return "folder"
+        case .folders: return "folder.badge.plus"
         case .rates: return "dollarsign.circle"
         case .about: return "info.circle"
         }
@@ -20,6 +22,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .insights: return "Daily activity, token mix and your most-used models"
         case .models: return "Compare models and reasoning effort"
         case .projects: return "Review project usage and Work or Personal categories"
+        case .folders: return "Choose local folders for Work and Personal suggestions"
         case .rates: return "API-equivalent estimates. These are not subscription charges."
         case .about: return "Version, updates, feedback and how your data is handled"
         }
@@ -48,30 +51,31 @@ struct Card<Content: View>: View {
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
         content.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45)))
     }
 }
-struct ToolbarButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.callout).foregroundColor(.primary)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 6))
+struct NativeSidebarBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        // Apple's sidebar material respects macOS appearance and accessibility settings.
+        // https://developer.apple.com/documentation/appkit/nsvisualeffectview
+        view.material = .sidebar
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+        return view
     }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 struct FilterMenu: View {
     let title: String
     let options: [(String, String)]
     @Binding var selection: String
     var body: some View {
-        Menu {
-            ForEach(options, id: \.0) { label, value in Button(label) { selection = value } }
-        } label: {
-            HStack(spacing: 5) {
-                Text(options.first { $0.1 == selection }?.0 ?? title).lineLimit(1)
-                Spacer(minLength: 0)
-            }.font(.callout).foregroundColor(.primary).padding(.horizontal, 9).padding(.vertical, 6)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-        }.menuStyle(.borderlessButton).help(title).accessibilityLabel(title)
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.1) { label, value in Text(label).tag(value) }
+        }.labelsHidden().pickerStyle(.menu).help(title).accessibilityLabel(title)
     }
 }
 
@@ -101,10 +105,11 @@ struct Sidebar: View {
                 Button { page = item } label: {
                     HStack(spacing: 8) {
                         Image(systemName: item.symbol).frame(width: 18)
+                            .foregroundColor(page == item ? .accentColor : .secondary)
                         if !collapsed { Text(item.rawValue).lineLimit(1) }
                     }.font(.system(size: 13, weight: page == item ? .semibold : .medium))
                         .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading).padding(.vertical, 8).padding(.horizontal, collapsed ? 0 : 10)
-                        .background(page == item ? Color.primary.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                        .background(page == item ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                 }.buttonStyle(.plain).padding(.horizontal, 9).help(item.rawValue).accessibilityLabel(item.rawValue)
             }
             Spacer()
@@ -123,7 +128,7 @@ struct Sidebar: View {
                 Label("Local to this Mac", systemImage: "circle.fill").font(.caption).foregroundColor(.secondary)
                     .labelStyle(StatusLabelStyle()).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 16)
             }
-        }.frame(width: collapsed ? 58 : 218).background(Color(nsColor: .underPageBackgroundColor))
+        }.frame(width: collapsed ? 58 : 218).background(NativeSidebarBackground())
     }
 }
 struct StatusLabelStyle: LabelStyle {
@@ -141,7 +146,7 @@ struct FilterBar: View {
             FilterMenu(title: "Source", options: [("Both sources","both"),("Codex","codex"),("Claude","claude")], selection: $model.source).frame(width: 140)
             FilterMenu(title: "Period", options: [("All time","all"),("Last 24 hours","day"),("Last 7 days","week"),("Last 30 days","month")], selection: $model.period).frame(width: 145)
             Button { model.refresh() } label: { HStack(spacing: 5) { Image(systemName: "arrow.clockwise"); Text(model.scanning ? "Refreshing…" : "Refresh") } }
-                .buttonStyle(ToolbarButtonStyle()).disabled(model.scanning)
+                .buttonStyle(.bordered).disabled(model.scanning)
         }.onChange(of: model.source) { _ in model.reload() }
             .onChange(of: model.category) { _ in model.reload() }
             .onChange(of: model.period) { _ in model.reload() }
@@ -171,7 +176,7 @@ struct MainView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .top, spacing: 15) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(searching ? "Search" : page.rawValue).font(.system(size: 26, weight: .bold))
+                            Text(searching ? "Search" : page.rawValue).font(.title2.weight(.semibold))
                             Text(searching ? "Find projects, models and saved rates" : page.subtitle).font(.subheadline).foregroundColor(.secondary)
                         }
                         Spacer(minLength: 10)
@@ -180,9 +185,10 @@ struct MainView: View {
                             TextField("Search Usage Lens", text: $search).textFieldStyle(.plain).focused($searchFocused)
                             if searching { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }.buttonStyle(.plain).help("Clear search") }
                         }.padding(.horizontal, 9).padding(.vertical, 6).frame(width: 210)
-                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor).opacity(0.45)))
                     }
-                    if searching || (page != .rates && page != .about) { FilterBar().padding(.top, 10) }
+                    if searching || (page != .rates && page != .about && page != .folders) { FilterBar().padding(.top, 10) }
                 }.padding(.horizontal, 26).padding(.top, 24).padding(.bottom, 16)
                 Divider()
                 ScrollView {
@@ -201,6 +207,7 @@ struct MainView: View {
                                 case .insights: InsightsPage(data: data)
                                 case .models: ModelsPage(data: data, search: $modelSearch)
                                 case .projects: ProjectsPage(data: data, search: $projectSearch)
+                                case .folders: FolderSettingsPage()
                                 case .rates: RatesPage(data: data, search: $rateSearch)
                                 case .about: AboutPage(data: data)
                                 }
@@ -217,7 +224,7 @@ struct MainView: View {
                     Text(model.error ?? model.status).lineLimit(1).font(.caption).foregroundColor(.secondary)
                     Spacer()
                 }.padding(.horizontal, 26).padding(.vertical, 10)
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .windowBackgroundColor))
         }.frame(minWidth: 860, minHeight: 620).environmentObject(model)
             .onAppear { model.start() }.onReceive(timer) { _ in model.refresh() }
             .onReceive(NotificationCenter.default.publisher(for: .usageLensFocusSearch)) { _ in searchFocused = true }

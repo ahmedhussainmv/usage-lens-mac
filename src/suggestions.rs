@@ -1,5 +1,5 @@
 //! Conservative project-category suggestions from local metadata and user choices.
-use crate::store;
+use crate::{folder_rules, store};
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ fn flag(category: &str) -> u8 {
     match category {
         "work" => 1,
         "personal" => 2,
-        "unknown" => 4,
+        "unknown" | "unmatched" => 4,
         _ => 0,
     }
 }
@@ -77,6 +77,17 @@ pub fn list(conn: &Connection) -> Result<Vec<Suggestion>> {
         let (source, project, hint) = row?;
         *hints.entry((source, project)).or_default() |= flag(&hint);
     }
+    let rules = folder_rules::load(conn)?;
+    let mut folder_hints: HashMap<(String, String), u8> = HashMap::new();
+    if !rules.rules.is_empty() {
+        let mut stmt = conn.prepare("SELECT source,project,hint FROM folder_hints WHERE revision=?1")?;
+        for row in stmt.query_map([rules.revision], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })? {
+            let (source, project, hint) = row?;
+            *folder_hints.entry((source, project)).or_default() |= flag(&hint);
+        }
+    }
     let mut stmt =
         conn.prepare("SELECT DISTINCT source,project FROM counted_events ORDER BY project,source")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -86,31 +97,36 @@ pub fn list(conn: &Connection) -> Result<Vec<Suggestion>> {
         if generic_project(&project) || assigned.contains_key(&(source.clone(), project.clone())) {
             continue;
         }
-        let path = *hints.get(&(source.clone(), project.clone())).unwrap_or(&0);
+        let key = (source.clone(), project.clone());
+        let path = if rules.rules.is_empty() { *hints.get(&key).unwrap_or(&0) }
+            else { *folder_hints.get(&key).unwrap_or(&0) };
         let other_source = if source == "codex" { "claude" } else { "codex" };
         let confirmed = *confirmed_by_name
             .get(&(other_source.into(), project.to_ascii_lowercase()))
             .unwrap_or(&0);
         // Mixed or unknown locations and disagreement with an existing decision
         // are ambiguous. Leave them for manual review instead of guessing.
-        if path & 4 != 0
-            || path == 3
+        if (rules.rules.is_empty() && path & 4 != 0)
+            || (!rules.rules.is_empty() && path & 4 != 0 && path & 3 != 0)
+            || path & 3 == 3
             || confirmed == 3
-            || (path != 0 && confirmed != 0 && path != confirmed)
+            || (path & 3 != 0 && confirmed != 0 && path & 3 != confirmed)
         {
             continue;
         }
-        let (suggested, reason) = if confirmed == 1 || confirmed == 2 {
+        let (suggested, reason) = if !rules.rules.is_empty() && (path == 1 || path == 2) {
+            (path, "The recorded folder is inside a folder you configured")
+        } else if confirmed == 1 || confirmed == 2 {
             (
                 confirmed,
                 "You assigned the same project name in the other source",
             )
-        } else if path == 1 {
+        } else if rules.rules.is_empty() && path == 1 {
             (
                 1,
                 "A recorded project folder is under a work-related folder",
             )
-        } else if path == 2 {
+        } else if rules.rules.is_empty() && path == 2 {
             (
                 2,
                 "A recorded project folder is under a personal-related folder",

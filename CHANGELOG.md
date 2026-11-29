@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+- Added local Work and Personal folder rules for project suggestions.
+- Refreshed the sidebar, menus and surfaces to follow macOS appearance.
+
 ## 0.4.3
 - Added one-click Work/Personal selection for project suggestions.
 

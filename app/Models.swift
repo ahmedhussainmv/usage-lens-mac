@@ -88,7 +88,13 @@ struct ScanInfo: Decodable {
 }
 struct ScanResult: Decodable { let scan: ScanInfo; let pricingOk: Bool; let widgetOk: Bool }
 struct OperationResult: Decodable { let widgetOk: Bool?; let accepted: Int? }
-struct Preferences: Decodable { let appearance: String }
+struct FolderRule: Codable, Equatable, Identifiable {
+    let path: String
+    let category: String
+    var id: String { path }
+}
+struct Preferences: Decodable { let appearance: String; let folderRules: [FolderRule] }
+struct FolderRulesResult: Decodable { let folderRules: [FolderRule]; let revision: Int64 }
 struct RateUpdateResult: Decodable {
     let added: Int
     let updated: Int
@@ -149,6 +155,8 @@ final class UsageModel: ObservableObject {
     let engine: LocalEngine
     @Published var dashboard: Dashboard?
     @Published private(set) var appearance = "auto"
+    @Published private(set) var folderRules: [FolderRule] = []
+    @Published private(set) var savingFolderRules = false
     @Published var source = "both"
     @Published var category = "all"
     @Published var period = "all"
@@ -167,6 +175,8 @@ final class UsageModel: ObservableObject {
     private var appearanceGeneration = 0
     private var savedAppearance = "auto"
     private var preferencesRequested = false
+    private var savedFolderRules: [FolderRule] = []
+    private var rescanAfterCurrent = false
     private var started = false
     private var checkedAutomaticUpdate = false
 
@@ -244,6 +254,10 @@ final class UsageModel: ObservableObject {
                     self.loadPreferences()
                     self.reloadWidgets()
                     self.reload()
+                    if self.rescanAfterCurrent {
+                        self.rescanAfterCurrent = false
+                        self.refresh()
+                    }
                 case .failure(let error): self.error = error.localizedDescription; self.status = "Could not refresh local history"
                 }
             }
@@ -295,6 +309,8 @@ final class UsageModel: ObservableObject {
                 case .success(let preferences):
                     guard let preferences else { return }
                     self.savedAppearance = preferences.appearance
+                    self.savedFolderRules = preferences.folderRules
+                    if !self.savingFolderRules { self.folderRules = preferences.folderRules }
                     if current == self.appearanceGeneration { self.applyAppearance(preferences.appearance) }
                 case .failure(let error): self.error = error.localizedDescription
                 }
@@ -319,6 +335,50 @@ final class UsageModel: ObservableObject {
         }
     }
     func setting(_ key: String, _ value: String) { action("set_setting", ["key": key, "value": value]) }
+    func chooseFolders(category: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose folders containing \(category) projects."
+        panel.begin { response in
+            guard response == .OK else { return }
+            var updated = self.folderRules
+            for url in panel.urls {
+                let path = url.standardizedFileURL.path
+                updated.removeAll { $0.path == path }
+                updated.append(FolderRule(path: path, category: category))
+            }
+            self.saveFolderRules(updated)
+        }
+    }
+    func changeFolder(_ rule: FolderRule, category: String) {
+        saveFolderRules(folderRules.map { $0.path == rule.path ? FolderRule(path: rule.path, category: category) : $0 })
+    }
+    func removeFolder(_ rule: FolderRule) { saveFolderRules(folderRules.filter { $0.path != rule.path }) }
+    private func saveFolderRules(_ rules: [FolderRule]) {
+        guard !savingFolderRules else { return }
+        savingFolderRules = true
+        folderRules = rules
+        let engine = self.engine
+        let values = rules.map { ["path": $0.path, "category": $0.category] }
+        settingsQueue.async {
+            let result = Result { try engine.call("set_folder_rules", ["rules": values], as: FolderRulesResult.self) }
+            DispatchQueue.main.async {
+                self.savingFolderRules = false
+                switch result {
+                case .success(let value):
+                    guard let value else { self.folderRules = self.savedFolderRules; self.error = "Could not save folder rules."; return }
+                    self.savedFolderRules = value.folderRules
+                    self.folderRules = value.folderRules
+                    self.error = nil
+                    self.reload()
+                    if self.scanning { self.rescanAfterCurrent = true } else { self.refresh() }
+                case .failure(let error): self.folderRules = self.savedFolderRules; self.error = error.localizedDescription
+                }
+            }
+        }
+    }
     func saveRate(source: String, model: String, input: String, read: String, write: String, output: String) {
         guard let i = Double(input), let r = Double(read), let w = Double(write), let o = Double(output),
               [i, r, w, o].allSatisfy({ $0.isFinite && $0 >= 0 }) else {

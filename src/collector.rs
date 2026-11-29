@@ -1,4 +1,4 @@
-use crate::store;
+use crate::{folder_rules::{self, FolderRules}, store};
 use anyhow::{Context, Result};
 use chrono::DateTime;
 use memchr::memmem;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::MetadataExt,
@@ -168,6 +168,26 @@ fn observe_cwd(
     Ok(())
 }
 
+/// Record only the rule result for a project; the observed session path stays in memory.
+fn observe_folder_rule(
+    conn: &rusqlite::Connection,
+    source: &str,
+    cwd: &str,
+    rules: &FolderRules,
+    cache: &mut HashMap<String, String>,
+    seen: &mut HashSet<(String, String)>,
+) -> Result<()> {
+    if rules.rules.is_empty() { return Ok(()); }
+    let name = project(cwd);
+    if name == "Unknown project" { return Ok(()); }
+    let hint = cache.entry(cwd.to_owned()).or_insert_with(|| rules.category(cwd).unwrap_or_else(|| "unmatched".into())).clone();
+    if seen.insert((name.clone(), hint.clone())) {
+        conn.execute("INSERT OR IGNORE INTO folder_hints(revision,source,project,hint) VALUES (?1,?2,?3,?4)",
+            params![rules.revision, source, name, hint])?;
+    }
+    Ok(())
+}
+
 /// Inspect a bounded prefix once for already-collected files, so an upgrade can
 /// suggest categories without resetting the usage cursor or rereading history.
 fn backfill_hints(
@@ -175,13 +195,18 @@ fn backfill_hints(
     file: &mut File,
     source: &str,
     key: &str,
+    rules: &FolderRules,
 ) -> Result<()> {
-    let done: bool = conn.query_row(
+    let generic_done: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM project_hint_files WHERE id=?1)",
         [key],
         |r| r.get(0),
     )?;
-    if done {
+    let folder_done = rules.rules.is_empty() || conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM folder_hint_files WHERE revision=?1 AND id=?2)",
+        params![rules.revision,key], |r| r.get::<_, bool>(0),
+    )?;
+    if generic_done && folder_done {
         return Ok(());
     }
     file.seek(SeekFrom::Start(0))?;
@@ -190,6 +215,8 @@ fn backfill_hints(
         let mut reader = BufReader::new((&mut *file).take(256 * 1024));
         let mut line = Vec::new();
         let mut seen = HashSet::new();
+        let mut rule_seen = HashSet::new();
+        let mut rule_cache = HashMap::new();
         loop {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
@@ -203,15 +230,18 @@ fn backfill_hints(
             }
             if let Ok(entry) = serde_json::from_slice::<Value>(&line) {
                 if let Some(cwd) = metadata_cwd(source, &entry) {
-                    observe_cwd(&tx, source, cwd, &mut seen)?;
+                    if !generic_done { observe_cwd(&tx, source, cwd, &mut seen)?; }
+                    if !folder_done { observe_folder_rule(&tx, source, cwd, rules, &mut rule_cache, &mut rule_seen)?; }
                 }
             }
         }
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO project_hint_files(id) VALUES (?1)",
-        [key],
-    )?;
+    if !generic_done {
+        tx.execute("INSERT OR IGNORE INTO project_hint_files(id) VALUES (?1)", [key])?;
+    }
+    if !folder_done {
+        tx.execute("INSERT OR IGNORE INTO folder_hint_files(revision,id) VALUES (?1,?2)", params![rules.revision,key])?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -532,6 +562,7 @@ fn scan_file(
     path: &Path,
     source: &str,
     stats: &mut Scan,
+    rules: &FolderRules,
 ) -> Result<()> {
     let metadata = fs::metadata(path)?;
     if !metadata.is_file() {
@@ -550,7 +581,7 @@ fn scan_file(
         )
         .optional()?;
     let mut file = File::open(path)?;
-    backfill_hints(conn, &mut file, source, &key)?;
+    backfill_hints(conn, &mut file, source, &key, rules)?;
     let mut offset = 0u64;
     let mut state = State::default();
     if let Some((old, old_anchor, old_state)) = saved {
@@ -573,6 +604,8 @@ fn scan_file(
     let mut reader = BufReader::with_capacity(256 * 1024, file);
     let mut line = Vec::new();
     let mut seen_hints = HashSet::new();
+    let mut seen_rules = HashSet::new();
+    let mut rule_cache = HashMap::new();
     loop {
         line.clear();
         let n = reader.read_until(b'\n', &mut line)?;
@@ -606,12 +639,14 @@ fn scan_file(
             Ok(v) if source == "codex" => {
                 if let Some(cwd) = metadata_cwd(source, &v) {
                     observe_cwd(&tx, source, cwd, &mut seen_hints)?;
+                    observe_folder_rule(&tx, source, cwd, rules, &mut rule_cache, &mut seen_rules)?;
                 }
                 codex(&tx, &mut state, &v, &line, filename)?;
             }
             Ok(v) => {
                 if let Some(cwd) = metadata_cwd(source, &v) {
                     observe_cwd(&tx, source, cwd, &mut seen_hints)?;
+                    observe_folder_rule(&tx, source, cwd, rules, &mut rule_cache, &mut seen_rules)?;
                 }
                 claude(&tx, &v, &key, offset - n as u64)?;
             }
@@ -633,6 +668,7 @@ fn scan_file(
 pub fn collect(roots: &Roots, db: &Path) -> Result<Scan> {
     background_priority();
     let mut conn = store::open(db).context("Opening the local usage store")?;
+    let rules = folder_rules::load(&conn)?;
     let mut scan = Scan {
         codex_present: roots.codex.is_dir(),
         archive_present: roots.archive.is_dir(),
@@ -653,7 +689,7 @@ pub fn collect(roots: &Roots, db: &Path) -> Result<Scan> {
                     if e.file_type().is_file()
                         && e.path().extension().is_some_and(|x| x == "jsonl") =>
                 {
-                    if scan_file(&mut conn, e.path(), source, &mut scan).is_err() {
+                    if scan_file(&mut conn, e.path(), source, &mut scan, &rules).is_err() {
                         scan.errors += 1;
                     }
                     // Cooperate without a timer: background-QoS sleeps are heavily coalesced.

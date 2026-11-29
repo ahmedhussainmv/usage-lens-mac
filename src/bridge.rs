@@ -1,6 +1,6 @@
 //! JSON boundary between the SwiftUI interface and the local Rust engine.
 use crate::{
-    collector, demo, pricing,
+    collector, demo, folder_rules, pricing,
     store::{self, Filter, Group, Rate},
     suggestions, update, widget_snapshot,
 };
@@ -80,7 +80,16 @@ pub fn dispatch(request: &Value) -> Result<Value> {
                 demo::seed(&db)?;
             }
             let conn = store::open(&db)?;
-            Ok(json!({"appearance":store::setting(&conn,"appearance")?.unwrap_or_else(||"auto".into())}))
+            Ok(json!({"appearance":store::setting(&conn,"appearance")?.unwrap_or_else(||"auto".into()),
+                "folder_rules":folder_rules::load(&conn)?.rules}))
+        }
+        "set_folder_rules" => {
+            let rules: Vec<folder_rules::FolderRule> = serde_json::from_value(
+                request.get("rules").cloned().context("Missing folder rules")?,
+            )?;
+            let mut conn = store::open(&db)?;
+            let result = folder_rules::save(&mut conn, &rules)?;
+            Ok(json!({"folder_rules":result.rules,"revision":result.revision}))
         }
         "summary" => {
             if demo_mode && !db.exists() {
