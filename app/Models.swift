@@ -37,7 +37,6 @@ struct ProjectSuggestion: Decodable, Identifiable {
     let category: String
     let reason: String
     var id: String { source + "\u{1f}" + project }
-    var choice: [String: String] { ["source": source, "project": project, "category": category] }
 }
 struct UsageRate: Decodable, Identifiable {
     let source: String
@@ -268,12 +267,13 @@ final class UsageModel: ObservableObject {
     func assign(_ project: UsageGroup, category: String) {
         action("assign", ["source": project.source, "project": project.label, "category": category])
     }
-    func assign(_ suggestion: ProjectSuggestion, category: String) {
-        action("assign", ["source": suggestion.source, "project": suggestion.project, "category": category])
-    }
-    func accept(_ items: [ProjectSuggestion], finished: @escaping () -> Void) {
+    func review(_ items: [ProjectSuggestion], selections: [String: String], finished: @escaping () -> Void) {
         guard !items.isEmpty else { return }
-        action("accept_suggestions", ["choices": items.map(\.choice)], finished: finished)
+        let choices = items.map { item in
+            ["source": item.source, "project": item.project, "suggested": item.category,
+             "selected": selections[item.id] ?? item.category]
+        }
+        action("review_suggestions", ["choices": choices], finished: finished)
     }
     func setDefault(_ category: String) { action("set_default", ["category": category]) }
     private func applyAppearance(_ value: String) {

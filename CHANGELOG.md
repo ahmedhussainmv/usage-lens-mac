@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+- Added one-click Work/Personal selection for project suggestions.
+
+## 0.4.2
+- Fixed mixed colors when returning to automatic appearance.
+- Added a dropdown to review suggested project categories.
+
 ## 0.4.1
 - Fixed immediate light, dark and system appearance changes.
 - Sped up daily usage charts and reduced overlapping report work.

@@ -164,9 +164,6 @@ struct MainView: View {
         _search = State(initialValue: initialSearch)
     }
     var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    var scheme: ColorScheme? {
-        switch model.appearance { case "light": return .light; case "dark": return .dark; default: return nil }
-    }
     var body: some View {
         HStack(spacing: 0) {
             Sidebar(page: $page, collapsed: $sidebarCollapsed)
@@ -221,7 +218,7 @@ struct MainView: View {
                     Spacer()
                 }.padding(.horizontal, 26).padding(.vertical, 10)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.frame(minWidth: 860, minHeight: 620).environmentObject(model).preferredColorScheme(scheme)
+        }.frame(minWidth: 860, minHeight: 620).environmentObject(model)
             .onAppear { model.start() }.onReceive(timer) { _ in model.refresh() }
             .onReceive(NotificationCenter.default.publisher(for: .usageLensFocusSearch)) { _ in searchFocused = true }
             .sheet(isPresented: Binding(get: { model.dashboard.map { !$0.onboarded } ?? false }, set: { _ in })) {

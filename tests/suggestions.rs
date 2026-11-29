@@ -4,7 +4,7 @@ use tempfile::TempDir;
 use usage_lens_mac::{
     collector::{collect, Roots},
     store,
-    suggestions::{self, Choice},
+    suggestions::{self, Choice, ReviewChoice},
 };
 
 fn event(conn: &rusqlite::Connection, source: &str, project: &str) {
@@ -13,6 +13,43 @@ fn event(conn: &rusqlite::Connection, source: &str, project: &str) {
         rusqlite::params![format!("{source}:{project}"), source, project],
     )
     .unwrap();
+}
+
+#[test]
+fn review_applies_both_suggested_and_user_selected_categories_atomically() {
+    let tmp = TempDir::new().unwrap();
+    let mut conn = store::open(&tmp.path().join("db.sqlite")).unwrap();
+    for name in ["alpha", "beta"] {
+        event(&conn, "codex", name);
+        conn.execute("INSERT INTO project_hints VALUES ('codex',?1,'work')", [name]).unwrap();
+    }
+    let choices = vec![
+        ReviewChoice { source:"codex".into(), project:"alpha".into(), suggested:"work".into(), selected:"work".into() },
+        ReviewChoice { source:"codex".into(), project:"beta".into(), suggested:"work".into(), selected:"personal".into() },
+    ];
+    assert_eq!(suggestions::review(&mut conn, &choices).unwrap(), 2);
+    assert_eq!(suggestions::review(&mut conn, &choices).unwrap(), 2); // safe to retry
+    let assigned = |project: &str| -> String { conn.query_row("SELECT category FROM categories WHERE scope='project' AND source='codex' AND key=?1", [project], |r| r.get(0)).unwrap() };
+    assert_eq!(assigned("alpha"), "work");
+    assert_eq!(assigned("beta"), "personal");
+}
+
+#[test]
+fn changed_suggestion_rejects_an_entire_mixed_review() {
+    let tmp = TempDir::new().unwrap();
+    let mut conn = store::open(&tmp.path().join("db.sqlite")).unwrap();
+    for name in ["alpha", "beta"] {
+        event(&conn, "codex", name);
+        conn.execute("INSERT INTO project_hints VALUES ('codex',?1,'work')", [name]).unwrap();
+    }
+    let choices = vec![
+        ReviewChoice { source:"codex".into(), project:"alpha".into(), suggested:"work".into(), selected:"personal".into() },
+        ReviewChoice { source:"codex".into(), project:"beta".into(), suggested:"work".into(), selected:"work".into() },
+    ];
+    store::set_category(&conn,"project","codex","beta","personal").unwrap();
+    assert!(suggestions::review(&mut conn,&choices).is_err());
+    let count:i64=conn.query_row("SELECT count(*) FROM categories WHERE key='alpha'",[],|r|r.get(0)).unwrap();
+    assert_eq!(count,0);
 }
 
 #[test]

@@ -153,6 +153,14 @@ pub fn dispatch(request: &Value) -> Result<Value> {
             let count = suggestions::accept(&mut conn, &choices)?;
             Ok(json!({"accepted":count,"widget_ok":widget(&conn,request)}))
         }
+        "review_suggestions" => {
+            let choices: Vec<suggestions::ReviewChoice> = serde_json::from_value(
+                request.get("choices").cloned().context("Missing choices")?,
+            )?;
+            let mut conn = store::open(&db)?;
+            let count = suggestions::review(&mut conn, &choices)?;
+            Ok(json!({"accepted":count,"widget_ok":widget(&conn,request)}))
+        }
         "set_default" => {
             let conn = store::open(&db)?;
             store::set_default_category(&conn, text(request, "category")?)?;

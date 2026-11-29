@@ -12,6 +12,14 @@ pub struct Choice {
     pub category: String,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct ReviewChoice {
+    pub source: String,
+    pub project: String,
+    pub suggested: String,
+    pub selected: String,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Suggestion {
     #[serde(flatten)]
@@ -124,11 +132,29 @@ pub fn list(conn: &Connection) -> Result<Vec<Suggestion>> {
 
 /// Apply reviewed suggestions together, without overwriting an explicit choice.
 pub fn accept(conn: &mut Connection, choices: &[Choice]) -> Result<usize> {
+    let reviewed: Vec<_> = choices.iter().map(|c| ReviewChoice {
+        source: c.source.clone(), project: c.project.clone(),
+        suggested: c.category.clone(), selected: c.category.clone(),
+    }).collect();
+    review(conn, &reviewed)
+}
+
+/// Apply the categories selected in review, including deliberate alternatives.
+/// Validate the complete batch against current suggestions before writing anything.
+pub fn review(conn: &mut Connection, choices: &[ReviewChoice]) -> Result<usize> {
     let tx = conn.transaction()?;
     let available: HashSet<Choice> = list(&tx)?.into_iter().map(|s| s.choice).collect();
-    let mut unique = HashSet::new();
+    let mut unique: HashMap<(String, String), ReviewChoice> = HashMap::new();
     for choice in choices {
-        if !unique.insert(choice.clone()) {
+        if !matches!(choice.source.as_str(), "codex" | "claude")
+            || !matches!(choice.suggested.as_str(), "work" | "personal")
+            || !matches!(choice.selected.as_str(), "work" | "personal")
+        {
+            bail!("Invalid project category review.");
+        }
+        let key = (choice.source.clone(), choice.project.clone());
+        if let Some(previous) = unique.insert(key, choice.clone()) {
+            if previous != *choice { bail!("A project has conflicting selected categories."); }
             continue;
         }
         let existing: Option<String> = tx
@@ -139,20 +165,20 @@ pub fn accept(conn: &mut Connection, choices: &[Choice]) -> Result<usize> {
             )
             .optional()?;
         if let Some(existing) = existing {
-            if existing != choice.category {
+            if existing != choice.selected {
                 bail!("A project category changed; refresh suggestions and review again.");
             }
-        } else if !available.contains(choice) {
+        } else if !available.contains(&Choice { source: choice.source.clone(), project: choice.project.clone(), category: choice.suggested.clone() }) {
             bail!("A project suggestion changed; refresh suggestions and review again.");
         }
     }
-    for choice in &unique {
+    for choice in unique.values() {
         store::set_category(
             &tx,
             "project",
             &choice.source,
             &choice.project,
-            &choice.category,
+            &choice.selected,
         )?;
     }
     let count = unique.len();

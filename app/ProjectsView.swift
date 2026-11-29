@@ -4,6 +4,7 @@ struct ProjectsPage: View {
     let data: Dashboard
     @EnvironmentObject var model: UsageModel
     @State private var selected = Set<String>()
+    @State private var categoryChoices: [String: String] = [:]
     @Binding var search: String
     @State private var showSuggestions = true
     var suggestions: [ProjectSuggestion] {
@@ -16,6 +17,15 @@ struct ProjectsPage: View {
         data.projects.filter { search.isEmpty || $0.label.localizedCaseInsensitiveContains(search) }
     }
     var selectedSuggestions: [ProjectSuggestion] { suggestions.filter { selected.contains($0.id) } }
+    func chosenCategory(_ suggestion: ProjectSuggestion) -> String { categoryChoices[suggestion.id] ?? suggestion.category }
+    func save(_ items: [ProjectSuggestion]) {
+        model.review(items, selections: categoryChoices) {
+            for item in items {
+                selected.remove(item.id)
+                categoryChoices.removeValue(forKey: item.id)
+            }
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -45,8 +55,8 @@ struct ProjectsPage: View {
                                 Button("Select all") { selected.formUnion(suggestions.map(\.id)) }
                                 Button("Clear") { selected.removeAll() }.disabled(selected.isEmpty)
                                 Spacer()
-                                Button("Accept selected (\(selectedSuggestions.count))") {
-                                    model.accept(selectedSuggestions) { selected.removeAll() }
+                                Button("\(selectedSuggestions.contains { chosenCategory($0) != $0.category } ? "Save" : "Accept") selected (\(selectedSuggestions.count))") {
+                                    save(selectedSuggestions)
                                 }.buttonStyle(.borderedProminent).disabled(selectedSuggestions.isEmpty)
                             }
                             Divider()
@@ -64,16 +74,17 @@ struct ProjectsPage: View {
                                             }
                                             Text(suggestion.reason).font(.caption).foregroundColor(.secondary).lineLimit(2)
                                         }.frame(maxWidth: .infinity, alignment: .leading)
-                                        Text(suggestion.category.capitalized).font(.caption.bold())
-                                            .foregroundColor(suggestion.category == "work" ? .blue : .orange)
-                                            .frame(width: 75, alignment: .trailing)
-                                        Button("Accept") {
-                                            model.accept([suggestion]) { selected.remove(suggestion.id) }
-                                        }
-                                        Menu {
-                                            Button("Mark as Work") { model.assign(suggestion, category: "work"); selected.remove(suggestion.id) }
-                                            Button("Mark as Personal") { model.assign(suggestion, category: "personal"); selected.remove(suggestion.id) }
-                                        } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).frame(width: 22)
+                                        Picker("Category for \(suggestion.project)", selection: Binding(
+                                            get: { chosenCategory(suggestion) },
+                                            set: { categoryChoices[suggestion.id] = $0 }
+                                        )) {
+                                            Text("Work").tag("work")
+                                            Text("Personal").tag("personal")
+                                        }.pickerStyle(.segmented).labelsHidden().frame(width: 165)
+                                            .accessibilityLabel("Category for \(suggestion.project)")
+                                        Button(chosenCategory(suggestion) == suggestion.category ? "Accept" : "Save") {
+                                            save([suggestion])
+                                        }.frame(width: 68)
                                     }.padding(.vertical, 9)
                                     Divider()
                                 }

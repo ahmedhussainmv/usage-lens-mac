@@ -70,6 +70,23 @@ fn appearance_preference_can_load_and_save_without_loading_a_report() {
 }
 
 #[test]
+fn bridge_saves_the_category_chosen_in_the_suggestion_dropdown() {
+    let dir = TempDir::new().unwrap();
+    let db = dir.path().join("usage.sqlite");
+    bridge::dispatch(&json!({"operation":"scan","database":db,"home":"/unused","demo":true})).unwrap();
+    let report = bridge::dispatch(&json!({"operation":"summary","database":db,"demo":true,"source":"both","category":"all"})).unwrap();
+    let item = &report["suggestions"][0];
+    let selected = if item["category"] == "work" { "personal" } else { "work" };
+    let result = bridge::dispatch(&json!({"operation":"review_suggestions","database":db,"demo":true,"choices":[{
+        "source":item["source"],"project":item["project"],"suggested":item["category"],"selected":selected
+    }]})).unwrap();
+    assert_eq!(result["accepted"], 1);
+    let conn = store::open(&db).unwrap();
+    let saved: String = conn.query_row("SELECT category FROM categories WHERE scope='project' AND source=?1 AND key=?2", rusqlite::params![item["source"].as_str().unwrap(),item["project"].as_str().unwrap()], |r|r.get(0)).unwrap();
+    assert_eq!(saved, selected);
+}
+
+#[test]
 fn reports_include_projects_beyond_the_old_top_500_limit() {
     let dir = TempDir::new().unwrap();
     let db = dir.path().join("usage.sqlite");
