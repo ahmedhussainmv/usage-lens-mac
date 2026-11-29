@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Days, Local, Utc};
 use rusqlite::{params, Connection, OpenFlags};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{DirBuilder, OpenOptions},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
@@ -49,6 +49,10 @@ pub fn open(path: &Path) -> Result<Connection> {
           source TEXT NOT NULL, model TEXT NOT NULL, input REAL NOT NULL,
           cache_read REAL NOT NULL, cache_write REAL NOT NULL, output REAL NOT NULL,
           PRIMARY KEY(source,model)
+        );
+        CREATE TABLE IF NOT EXISTS managed_rates (
+          source TEXT NOT NULL, model TEXT NOT NULL, revision INTEGER NOT NULL,
+          expires_at INTEGER, PRIMARY KEY(source,model)
         );
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS categories (
@@ -401,9 +405,20 @@ pub fn save_rate(conn: &Connection, rate: &Rate) -> Result<()> {
     {
         bail!("Choose a source and model and enter four non-negative rates.");
     }
-    conn.execute("INSERT INTO rates VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(source,model) DO UPDATE SET input=excluded.input,cache_read=excluded.cache_read,cache_write=excluded.cache_write,output=excluded.output",
-        params![rate.source,rate.model.trim(),rate.input,rate.cache_read,rate.cache_write,rate.output])?;
-    Ok(())
+    // A savepoint also works when a caller is already in a transaction (for example demo seeding).
+    conn.execute_batch("SAVEPOINT usage_lens_save_rate")?;
+    let result = (|| -> Result<()> {
+        conn.execute("INSERT INTO rates VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(source,model) DO UPDATE SET input=excluded.input,cache_read=excluded.cache_read,cache_write=excluded.cache_write,output=excluded.output",
+            params![rate.source,rate.model.trim(),rate.input,rate.cache_read,rate.cache_write,rate.output])?;
+        // A manually saved rate is never replaced by catalog refreshes.
+        conn.execute("DELETE FROM managed_rates WHERE source=?1 AND model=?2", params![rate.source,rate.model.trim()])?;
+        conn.execute_batch("RELEASE usage_lens_save_rate")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = conn.execute_batch("ROLLBACK TO usage_lens_save_rate; RELEASE usage_lens_save_rate");
+    }
+    result
 }
 
 pub fn rates(conn: &Connection) -> Result<Vec<Rate>> {
@@ -422,4 +437,11 @@ pub fn rates(conn: &Connection) -> Result<Vec<Rate>> {
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
+}
+
+/// Keys currently managed by the provider catalog; all others are user overrides.
+pub fn managed_rate_keys(conn: &Connection) -> Result<HashSet<(String, String)>> {
+    let mut stmt = conn.prepare("SELECT source,model FROM managed_rates")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?,r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

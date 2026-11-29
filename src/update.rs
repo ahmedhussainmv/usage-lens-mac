@@ -9,9 +9,10 @@ use std::process::Command;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where the source, issues and releases live.
 pub const REPO_URL: &str = "https://github.com/ahmedhussainmv/usage-lens-mac";
-/// The download page, which also serves the update feed.
+/// The download page.
 pub const SITE_URL: &str = "https://ahmedhussainmv.github.io/usage-lens-site";
-pub const FEED_URL: &str = "https://ahmedhussainmv.github.io/usage-lens-site/latest.json";
+/// Every automated release carries this feed, so update discovery needs no separate site edit.
+pub const FEED_URL: &str = "https://github.com/ahmedhussainmv/usage-lens-mac/releases/latest/download/latest.json";
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Release {
@@ -43,7 +44,8 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
 /// Parses the feed and only accepts links that point at this project.
 pub fn parse_feed(json: &str) -> Result<Release> {
     let release: Release = serde_json::from_str(json).context("Unreadable update feed")?;
-    if !(release.url.starts_with(REPO_URL) || release.url.starts_with(SITE_URL)) {
+    if !(release.url == REPO_URL || release.url.starts_with(&format!("{REPO_URL}/")))
+        && !(release.url == SITE_URL || release.url.starts_with(&format!("{SITE_URL}/"))) {
         bail!("The update feed points somewhere unexpected.");
     }
     if numbers(&release.version).is_empty() {
@@ -132,6 +134,7 @@ mod tests {
         let ok = format!(r#"{{"version":"0.3.0","url":"{REPO_URL}/releases/tag/v0.3.0"}}"#);
         assert_eq!(parse_feed(&ok).unwrap().version, "0.3.0");
         assert!(parse_feed(r#"{"version":"0.3.0","url":"https://evil.example/x"}"#).is_err());
+        assert!(parse_feed(r#"{"version":"0.3.0","url":"https://github.com/ahmedhussainmv/usage-lens-mac.evil.example/x"}"#).is_err());
         assert!(parse_feed(r#"{"version":"x","url":"https://github.com/ahmedhussainmv/usage-lens-mac"}"#).is_err());
     }
     #[test]

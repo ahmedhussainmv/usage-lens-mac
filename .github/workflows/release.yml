@@ -2,53 +2,112 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: Verify workflow and versions without accessing signing credentials
+        type: boolean
+        default: false
+
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Verify source and version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REF_TYPE" == branch && "$REF_NAME" == main ]] || { echo 'Validation runs must use main.'; exit 1; }
+          else
+            [[ "$REF_TYPE" == tag && "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use a version tag such as v1.2.3.'; exit 1; }
+          fi
+          python3 scripts/check-release-version.py
   build:
+    needs: preflight
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.preflight_only }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: macos-15, arch: arm64 }
           - { os: macos-15-intel, arch: x86_64 }
     runs-on: ${{ matrix.os }}
-    env:
-      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
-      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-      NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
-      NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-      NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+    environment: release-signing
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo test --locked
-      - run: ./build-app.sh
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Run tests
+        run: cargo test --locked
+      - name: Build native app and widget
+        env:
+          USAGE_LENS_ARCH: ${{ matrix.arch }}
+        run: ./build-app.sh
       - name: Sign, notarize, and package
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          RELEASE_ARCH: ${{ matrix.arch }}
         run: |
-          dmg="Usage-Lens-macOS-${{ matrix.arch }}.dmg"
-          if [[ -z "$MACOS_CERT_P12" ]]; then
-            echo "::error::Release signing is not configured. See NOTARIZATION.md."
-            exit 1
-          fi
+          set -euo pipefail
+          for name in MACOS_CERT_P12 MACOS_CERT_PASSWORD NOTARY_APPLE_ID NOTARY_PASSWORD NOTARY_TEAM_ID; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing signing secret $name in release-signing environment."; exit 1; }
+          done
+          dmg="Usage-Lens-macOS-${RELEASE_ARCH}.dmg"
           ./scripts/sign-and-notarize.sh "dist/Usage Lens.app" "$dmg"
-          ditto -c -k --keepParent "dist/Usage Lens.app" "Usage-Lens-macOS-${{ matrix.arch }}.zip"
-      - uses: actions/upload-artifact@v4
+          ditto -c -k --keepParent "dist/Usage Lens.app" "Usage-Lens-macOS-${RELEASE_ARCH}.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: app-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
           path: |
             Usage-Lens-macOS-*.zip
             Usage-Lens-macOS-*.dmg
   release:
-    needs: build
+    if: github.event_name == 'push'
+    needs: [preflight, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: app-*
           merge-multiple: true
-      - name: Publish
+      - name: Publish verified artifacts and update feed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test -f Usage-Lens-macOS-arm64.dmg && test -f Usage-Lens-macOS-x86_64.dmg
+          test -f Usage-Lens-macOS-arm64.zip && test -f Usage-Lens-macOS-x86_64.zip
           sha256sum Usage-Lens-macOS-*.zip > SHA256SUMS.txt
           sha256sum Usage-Lens-macOS-*.dmg > SHA256SUMS-DMG.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes Usage-Lens-macOS-*.zip Usage-Lens-macOS-*.dmg SHA256SUMS.txt SHA256SUMS-DMG.txt
+          python3 - <<'PY'
+          import json, os
+          tag = os.environ['GITHUB_REF_NAME']
+          repo = os.environ['GITHUB_REPOSITORY']
+          with open('latest.json', 'w', encoding='utf-8') as f:
+              json.dump({'version':tag[1:], 'url':f'https://github.com/{repo}/releases/tag/{tag}',
+                         'notes':'A new signed and notarized Usage Lens release is available.'}, f)
+          PY
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+            Usage-Lens-macOS-*.zip Usage-Lens-macOS-*.dmg SHA256SUMS.txt SHA256SUMS-DMG.txt latest.json

@@ -1,4 +1,5 @@
 pub mod collector;
+pub mod pricing;
 pub mod demo;
 pub mod update;
 pub mod store;

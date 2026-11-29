@@ -8,7 +8,7 @@ Usage Lens is local-first.
 
 **Widgets:** A private local app-group file holds aggregate token totals, daily counts, category totals, the top model and project names, and its refresh time. It contains no prompts, responses, thread IDs or file paths. The widget reads that file locally; no data is uploaded. Project names may be visible on your desktop if you choose a large overview widget.
 
-**Network:** none, except an update check that you start (or opt in to). It runs the system `curl` once against the project's download page, over HTTPS only, and sends the app version in the User-Agent header. Nothing else leaves your Mac. There is no analytics, crash reporting or account.
+**Network:** An update check runs only when you start it or opt in. On the Rates page, **Update default rates** fetches public pricing pages from OpenAI and Anthropic only when you select it. The rate refresh requests a fixed list of public model IDs, not your model history; neither feature sends usage data, project names, prompts, or responses. Requests use HTTPS and include the app version in the User-Agent. There is no analytics, crash reporting or account.
 
 **Feedback** opens a pre-filled GitHub issue in your browser containing the app and macOS versions. Nothing is sent until you submit it, and you can edit it first.
 

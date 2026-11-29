@@ -10,7 +10,8 @@ A private, native macOS app that shows how much you use **Codex** and **Claude C
 
 - **Overview, Insights, Models and Projects** views with source, period and category filters.
 - **Work and Personal categories.** Choose a default on first launch, then move individual projects to Personal. Reports and CSV export can be split or filtered by category.
-- **API-equivalent estimates** from rates you enter yourself. They are comparisons, not invoices.
+- **API-equivalent estimates** from default or custom rates. They are comparisons, not invoices.
+- **Default model rates** are included and can be refreshed from the providers' public pricing pages on request. Custom rates are never overwritten.
 - **Light, dark or automatic** appearance.
 - **Desktop widgets** for an overview, today's usage, cache reads, top models and the Work/Personal split on macOS 14 or later.
 - **Private by design.** See [PRIVACY.md](PRIVACY.md).
@@ -61,10 +62,11 @@ Only `.jsonl` history files under `~/.codex/sessions`, `~/.codex/archived_sessio
 - Reasoning tokens are shown separately and are not added to output again.
 - Time filters are rolling periods from now; rows without timestamps appear only in All time.
 - Only history files that still exist can be read.
+- Default prices are current API-equivalent estimates applied to all history, not historical invoices or subscription charges. They use standard short-context rates, 30-minute OpenAI cache writes, and 5-minute Claude cache writes. Long context, fast tiers, longer cache retention, and regional pricing can differ. Unverified models stay unpriced.
 
 ## Updates and feedback
 
-Open **About & updates** in the app. *Check for updates* makes a single HTTPS request to the project's download page and sends only the app version; automatic checks are off by default. *Send feedback* opens a pre-filled GitHub issue in your browser. Please do not paste prompts, code or private project names into issues.
+Open **About & updates** in the app. *Check for updates* requests the latest release feed and sends only the app version; automatic checks are off by default. On **Rates**, *Update default rates* requests a fixed list of public provider pricing pages, without sending your usage. *Send feedback* opens a pre-filled GitHub issue in your browser. Please do not paste prompts, code or private project names into issues.
 
 ## Uninstall
 

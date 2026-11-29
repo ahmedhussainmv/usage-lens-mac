@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+- Bundled API-equivalent rates and optional updates from provider pricing pages; custom rates remain untouched.
+- Automatic signed and notarized release workflow with an isolated test run and release-based update feed.
+
+## 0.3.0
+- Refreshed native overview and macOS desktop widgets.
+
 ## 0.2.0
 - New interface: sidebar navigation, cards, smooth daily chart, tables with source pills and share bars.
 - Work and Personal categories: first-run choice, per-project toggles, category filter, split view and CSV export.

@@ -6,6 +6,7 @@
 use crate::{
     charts::{category_color, ChartData, ChartView},
     collector::{self, Roots, Scan},
+    pricing,
     update::{self, Release},
     store::{self, Filter, Group, Rate, Summary},
     widget_snapshot,
@@ -414,6 +415,7 @@ impl Page {
 struct ScanResult {
     scan: Scan,
     widget_warning: bool,
+    pricing_warning: bool,
 }
 type ScanMessage = Result<ScanResult, String>;
 type UpdateMessage = (bool, Result<Option<Release>, String>);
@@ -459,6 +461,11 @@ struct State {
     generation: u64,
     rate_fields: Vec<Retained<NSTextField>>,
     rate_source: Option<Retained<NSPopUpButton>>,
+    rate_update_tx: Sender<Result<pricing::Applied, String>>,
+    rate_update_rx: Receiver<Result<pricing::Applied, String>>,
+    rate_updating: bool,
+    rate_update_note: String,
+    pricing_warning: bool,
 }
 
 struct DelegateIvars {
@@ -547,6 +554,8 @@ define_class!(
         fn export_csv_action(&self,_sender:&AnyObject) {self.export_csv();}
         #[unsafe(method(saveRate:))]
         fn save_rate_action(&self,_sender:&AnyObject) {self.save_rate();}
+        #[unsafe(method(refreshRates:))]
+        fn refresh_rates_action(&self,_sender:&AnyObject) {self.refresh_rates();}
         #[unsafe(method(tick:))]
         fn tick(&self,_timer:&NSTimer) {self.on_tick();}
     }
@@ -878,6 +887,7 @@ impl Delegate {
         let (update_tx, update_rx) = mpsc::channel();
         let (scan_tx, scan_rx) = mpsc::channel();
         let (query_tx, query_rx) = mpsc::channel();
+        let (rate_update_tx, rate_update_rx) = mpsc::channel();
         let state = State {
             window,
             body,
@@ -923,6 +933,11 @@ impl Delegate {
             generation: 0,
             rate_fields: Vec::new(),
             rate_source: None,
+            rate_update_tx,
+            rate_update_rx,
+            rate_updating: false,
+            rate_update_note: String::new(),
+            pricing_warning: false,
         };
         let _ = self.ivars().state.set(RefCell::new(state));
         self.render();
@@ -1181,11 +1196,12 @@ impl Delegate {
         );
         thread::spawn(move || {
             let result = collector::collect(&roots, &db).map(|scan| {
+                let pricing_warning = store::open(&db).and_then(|c| pricing::apply_bundled(&c)).is_err();
                 let widget_warning = if demo { false } else if let Some(dir) = widget_dir {
                     store::open(&db).and_then(|c| widget_snapshot::build(&c))
                         .and_then(|snapshot| widget_snapshot::write(&snapshot, &dir)).is_err()
                 } else { true };
-                ScanResult { scan, widget_warning }
+                ScanResult { scan, widget_warning, pricing_warning }
             }).map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
         });
@@ -1236,18 +1252,40 @@ impl Delegate {
         let mut render = false;
         let mut refresh = false;
         let mut updates = Vec::new();
+        let mut rates_finished = false;
         {
             let mut s = cell.borrow_mut();
             while let Ok(message) = s.update_rx.try_recv() {
                 updates.push(message);
             }
+            while let Ok(result) = s.rate_update_rx.try_recv() {
+                s.rate_updating = false;
+                s.rate_update_note = match result {
+                    Ok(applied) => {
+                        query = true;
+                        refresh = true;
+                        if applied.newer_already_installed { "Your rates are already newer.".into() }
+                        else if applied.added == 0 && applied.updated == 0 { "Default rates are up to date; custom rates were kept.".into() }
+                        else { format!("Rates updated. {} custom rates kept.", applied.custom_preserved) }
+                    }
+                    Err(error) => format!("Rates not updated: {error}"),
+                };
+                rates_finished = true;
+            }
             while let Ok(result) = s.scan_rx.try_recv() {
                 s.scanning = false;
                 match result {
                     Ok(result) => {
+                        // If Rates was opened before the initial scan finished, show
+                        // the newly loaded defaults without discarding typed input.
+                        if s.last_scan.is_none() && s.page == Page::Rates
+                            && s.rate_fields.iter().all(|field| field.stringValue().to_string().is_empty()) {
+                            rates_finished = true;
+                        }
                         s.last_updated = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
                         s.last_scan = Some(result.scan);
                         s.widget_warning = result.widget_warning;
+                        s.pricing_warning = result.pricing_warning;
                         s.error = None;
                     }
                     Err(err) => s.error = Some(err),
@@ -1296,6 +1334,9 @@ impl Delegate {
                     if s.widget_warning {
                         issues.push("Widget summary unavailable".to_string());
                     }
+                    if s.pricing_warning {
+                        issues.push("Default rates unavailable".to_string());
+                    }
                     healthy = issues.is_empty();
                     let end = if issues.is_empty() {
                         "Local only".to_string()
@@ -1335,7 +1376,9 @@ impl Delegate {
             self.request_query();
         }
         let may_render = cell.borrow().page != Page::Rates;
-        if render && may_render {
+        if rates_finished && !may_render {
+            self.render_keeping_input();
+        } else if render && may_render {
             self.render();
         }
         if refresh {
@@ -2140,7 +2183,7 @@ impl Delegate {
         let lines = [
             "Usage history is read from files on this Mac and summarised in a local database. Prompts and responses are not stored.",
             "There is no analytics or tracking, and no account.",
-            "The only network access is the update check above, and only when you ask for it or turn on automatic checks.",
+            "Update checks and rate refreshes use the network only when requested or enabled. Usage data stays on this Mac.",
             "Send feedback opens a pre-filled GitHub issue in your browser with this app's and macOS's version. Nothing is sent until you submit it.",
         ];
         let text_view = NSTextField::wrappingLabelWithString(&text(&lines.join("\n")), mtm);
@@ -2173,10 +2216,24 @@ impl Delegate {
             rect(CARD_PAD, fy + fh - 36., 300., 18.),
             Sty::new(14., W_SEMIBOLD),
         );
+        let update = button(
+            mtm,
+            if s.rate_updating { "Updating rates…" } else { "Update default rates" },
+            rect(w - CARD_PAD - 182., fy + fh - 42., 182., 28.),
+            self.as_ref(),
+            sel!(refreshRates:),
+        );
+        update.setEnabled(!s.rate_updating);
+        update.setToolTip(Some(&text("Fetches public pricing from OpenAI and Anthropic. No local usage is sent.")));
+        body.addSubview(&update);
+        let as_of = store::open(&s.db).ok().and_then(|c| store::setting(&c, "pricing_as_of").ok().flatten());
+        let explanation = if s.rate_update_note.is_empty() {
+            format!("Defaults as of {} · standard short-context API rates; Claude 5-minute cache writes. Custom rates are kept.", as_of.as_deref().unwrap_or("—"))
+        } else { s.rate_update_note.clone() };
         put(
             body,
             mtm,
-            "USD per million tokens, for an exact recorded model name. Saving the same source and model again updates it.",
+            &fit(&explanation, w - 2. * CARD_PAD, 11.),
             rect(CARD_PAD, fy + fh - 55., w - 2. * CARD_PAD, 16.),
             Sty::new(11., W_REGULAR).tertiary(),
         );
@@ -2292,6 +2349,7 @@ impl Delegate {
                 );
             }
             Ok(rates) => {
+                let managed = store::open(&s.db).and_then(|c| store::managed_rate_keys(&c)).ok();
                 let row_h = 38.;
                 let (doc, doc_h) = scroller(
                     body,
@@ -2303,10 +2361,15 @@ impl Delegate {
                 for (i, r) in rates.iter().enumerate() {
                     let y = doc_h - ((i + 1) as f64) * row_h;
                     source_pill(&doc, mtm, CARD_PAD - 1., y + 9., &r.source);
+                    let label = match &managed {
+                        Some(keys) if keys.contains(&(r.source.clone(), r.model.clone())) => format!("{} · Default", r.model),
+                        Some(_) => format!("{} · Custom", r.model),
+                        None => r.model.clone(),
+                    };
                     put(
                         &doc,
                         mtm,
-                        &fit(&r.model, model_w, 13.),
+                        &fit(&label, model_w, 13.),
                         rect(CARD_PAD + 73., y + 10., model_w, 17.),
                         Sty::new(13., W_MEDIUM),
                     );
@@ -2319,7 +2382,7 @@ impl Delegate {
                         put(
                             &doc,
                             mtm,
-                            &format!("{v:.2}"),
+                        &format_rate(v),
                             rect(x - 1., y + 10., col, 17.),
                             Sty::new(13., W_REGULAR).mono().right(),
                         );
@@ -2339,6 +2402,24 @@ impl Delegate {
                 );
             }
         }
+    }
+    fn refresh_rates(&self) {
+        let Some(cell) = self.ivars().state.get() else { return; };
+        let mut s = cell.borrow_mut();
+        if s.rate_updating { return; }
+        s.rate_updating = true;
+        s.rate_update_note = "Fetching public provider prices; no usage data is sent.".into();
+        let (db, tx) = (s.db.clone(), s.rate_update_tx.clone());
+        drop(s);
+        self.render_keeping_input();
+        thread::spawn(move || {
+            collector::background_priority();
+            let result = pricing::fetch().and_then(|catalog| {
+                let conn = store::open(&db)?;
+                pricing::apply(&conn, &catalog, chrono::Utc::now().timestamp())
+            }).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(result);
+        });
     }
     fn save_rate(&self) {
         let Some(cell) = self.ivars().state.get() else {
@@ -2398,6 +2479,13 @@ impl Delegate {
             }
         }
     }
+}
+fn format_rate(value: f64) -> String {
+    let mut text = format!("{value:.6}");
+    while text.ends_with('0') && text.split('.').nth(1).is_some_and(|fraction| fraction.len() > 2) {
+        text.pop();
+    }
+    text
 }
 fn open_url(url: &str) {
     // Only ever called with links built by this app.
