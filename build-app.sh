@@ -11,8 +11,8 @@ group="${USAGE_LENS_APP_GROUP:-3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens}"
 export USAGE_LENS_APP_GROUP="$group"
 arch="${USAGE_LENS_ARCH:-$(uname -m)}"
 case "$arch" in
-  arm64) rust_target=aarch64-apple-darwin; swift_target=arm64-apple-macosx14.0 ;;
-  x86_64) rust_target=x86_64-apple-darwin; swift_target=x86_64-apple-macosx14.0 ;;
+  arm64) rust_target=aarch64-apple-darwin ;;
+  x86_64) rust_target=x86_64-apple-darwin ;;
   *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
 esac
 entitlements="$(mktemp -d)"
@@ -22,16 +22,24 @@ trap 'rm -rf "$entitlements"' EXIT
 # When several prefixes match, the last one wins, so the most specific goes last.
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${HOME}=~ --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup --remap-path-prefix=${project_dir}=."
 MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --locked --release --target "$rust_target"
+widget_build="$project_dir/target/widget-$arch"
+# A WidgetKit extension must use Xcode's app-extension entry point. Compiling
+# the Swift source as an executable makes its service exit before registration.
+xcodebuild -project widget/UsageLensWidget.xcodeproj -target UsageLensWidget \
+  -configuration Release -quiet ARCHS="$arch" ONLY_ACTIVE_ARCH=YES \
+  CONFIGURATION_BUILD_DIR="$widget_build" SYMROOT="$widget_build/products" \
+  OBJROOT="$widget_build/objects" CODE_SIGNING_ALLOWED=NO build
+if ! /usr/bin/nm -u "$widget_build/UsageLensWidget.appex/Contents/MacOS/UsageLensWidget" | grep -x '_NSExtensionMain' >/dev/null; then
+  echo "Widget is missing the macOS app-extension entry point." >&2
+  exit 1
+fi
 widget="$app_path/Contents/PlugIns/UsageLensWidget.appex"
-mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$widget/Contents/MacOS" "$project_dir/target/swift-module-cache-$arch"
+mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$app_path/Contents/PlugIns"
 cp Info.plist "$app_path/Contents/Info.plist"
 cp "target/$rust_target/release/usage-lens-mac" "$app_path/Contents/MacOS/usage-lens-mac"
 cp assets/AppIcon.icns "$app_path/Contents/Resources/AppIcon.icns"
-cp widget/Info.plist "$widget/Contents/Info.plist"
+ditto "$widget_build/UsageLensWidget.appex" "$widget"
 /usr/libexec/PlistBuddy -c "Set :UsageLensAppGroup $group" "$widget/Contents/Info.plist"
-xcrun swiftc -module-cache-path "$project_dir/target/swift-module-cache-$arch" -O -parse-as-library \
-  -target "$swift_target" -module-name UsageLensWidget widget/UsageLensWidget.swift \
-  -framework WidgetKit -framework SwiftUI -o "$widget/Contents/MacOS/UsageLensWidget"
 codesign --force --sign - --entitlements "$entitlements/widget.entitlements" "$widget"
 codesign --force --sign - --entitlements "$entitlements/app.entitlements" "$app_path"
 echo "Built $app_path"

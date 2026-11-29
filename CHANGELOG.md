@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.2
+- Corrected macOS widget extension startup.
+
 ## 0.3.1
 - Bundled API-equivalent rates and optional updates from provider pricing pages; custom rates remain untouched.
 - Automatic signed and notarized release workflow with an isolated test run and release-based update feed.

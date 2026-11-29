@@ -34,7 +34,7 @@ On macOS 14 or later, open Usage Lens and let its first scan finish. Open the ma
 
 ## Build from source
 
-Install the Xcode Command Line Tools and a current stable [Rust](https://rustup.rs) toolchain, then:
+Install Xcode (the full app) and a current stable [Rust](https://rustup.rs) toolchain, then:
 
 ```sh
 cargo test --locked
