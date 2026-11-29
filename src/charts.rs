@@ -7,6 +7,7 @@ use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSi
 
 pub enum ChartData {
     Trend(Vec<i64>),
+    Bars(Vec<i64>),
     Donut([i64; 4]),
 }
 pub struct ChartIvars {
@@ -16,8 +17,8 @@ pub struct ChartIvars {
 /// Colour for token category `i`: uncached input, cache reads, cache writes, output.
 pub fn category_color(i: usize) -> Retained<NSColor> {
     match i {
-        0 => NSColor::systemBlueColor(),
-        1 => NSColor::systemTealColor(),
+        0 => NSColor::colorWithSRGBRed_green_blue_alpha(0.30, 0.37, 0.86, 1.0),
+        1 => NSColor::colorWithSRGBRed_green_blue_alpha(0.65, 0.69, 0.91, 1.0),
         2 => NSColor::systemOrangeColor(),
         _ => NSColor::systemPurpleColor(),
     }
@@ -35,6 +36,7 @@ define_class!(
             let bounds=self.bounds();let w=bounds.size.width;let h=bounds.size.height;
             match &self.ivars().data {
                 ChartData::Trend(values)=>draw_trend(values,w,h),
+                ChartData::Bars(values)=>draw_bars(values,w,h),
                 ChartData::Donut(values)=>draw_donut(values,w,h),
             }
         }
@@ -46,6 +48,33 @@ impl ChartView {
         let this = Self::alloc(mtm).set_ivars(ChartIvars { data });
         // NSView's designated initializer retains the frame and initializes the subclass.
         unsafe { msg_send![super(this),initWithFrame:frame] }
+    }
+}
+
+fn draw_bars(values: &[i64], w: f64, h: f64) {
+    if values.is_empty() { return; }
+    let base = 4.;
+    let top = (h - 8.).max(base + 1.);
+    for i in 0..=2 {
+        let y = base + (top - base) * i as f64 / 2.;
+        let line = NSBezierPath::bezierPath();
+        line.moveToPoint(NSPoint::new(0., y));
+        line.lineToPoint(NSPoint::new(w, y));
+        line.setLineWidth(0.5);
+        NSColor::separatorColor().setStroke();
+        line.stroke();
+    }
+    let max = (*values.iter().max().unwrap_or(&0)).max(1) as f64;
+    let slot = w / values.len() as f64;
+    let width = (slot - 4.).max(1.);
+    for (i, value) in values.iter().enumerate() {
+        let height = ((top - base) * (*value as f64) / max).max(if *value > 0 { 2. } else { 0. });
+        if height == 0. { continue; }
+        let color = NSColor::colorWithSRGBRed_green_blue_alpha(0.30, 0.37, 0.86, 1.0);
+        if i + 1 == values.len() { color.setFill(); } else { color.colorWithAlphaComponent(0.28).setFill(); }
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+            NSRect::new(NSPoint::new(i as f64 * slot + 2., base), NSSize::new(width, height)), 3., 3.,
+        ).fill();
     }
 }
 

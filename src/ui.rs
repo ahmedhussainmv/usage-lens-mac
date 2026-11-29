@@ -8,6 +8,7 @@ use crate::{
     collector::{self, Roots, Scan},
     update::{self, Release},
     store::{self, Filter, Group, Rate, Summary},
+    widget_snapshot,
 };
 use chrono::Local;
 use objc2::rc::Retained;
@@ -23,7 +24,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSSize, NSString, NSTimer,
+    NSSize, NSString, NSTimer, NSFileManager,
 };
 use std::{
     cell::{OnceCell, RefCell},
@@ -37,12 +38,12 @@ use std::{
 // ---------------------------------------------------------------------------------------
 // Layout constants
 // ---------------------------------------------------------------------------------------
-const WINDOW_W: f64 = 1120.;
-const WINDOW_H: f64 = 780.;
+const WINDOW_W: f64 = 1200.;
+const WINDOW_H: f64 = 860.;
 const SIDEBAR_W: f64 = 224.;
 const PAGE_PAD: f64 = 28.;
 const FOOTER_H: f64 = 44.;
-const HEADER_H: f64 = 108.;
+const HEADER_H: f64 = 148.;
 const GAP: f64 = 14.;
 const CARD_PAD: f64 = 20.;
 
@@ -64,6 +65,14 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
 }
 fn text(s: &str) -> Retained<NSString> {
     NSString::from_str(s)
+}
+fn widget_container() -> Option<PathBuf> {
+    let group = option_env!("USAGE_LENS_APP_GROUP")
+        .unwrap_or("3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens");
+    NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&text(group))?
+        .path()
+        .map(|path| PathBuf::from(path.to_string()))
 }
 fn number(v: i64) -> String {
     let s = v.to_string();
@@ -170,7 +179,7 @@ fn rounded(
     b
 }
 fn card(parent: &NSView, mtm: MainThreadMarker, frame: NSRect) -> Retained<NSBox> {
-    let b = rounded(parent, mtm, frame, 16., &NSColor::controlBackgroundColor());
+    let b = rounded(parent, mtm, frame, 12., &NSColor::controlBackgroundColor());
     b.setBorderWidth(0.5);
     b.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.35));
     b
@@ -215,32 +224,16 @@ fn meter(
 }
 fn source_color(source: &str) -> Retained<NSColor> {
     if source.eq_ignore_ascii_case("claude") {
-        NSColor::systemOrangeColor()
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.89, 0.43, 0.18, 1.)
     } else {
-        NSColor::systemBlueColor()
+        NSColor::colorWithSRGBRed_green_blue_alpha(0.30, 0.37, 0.86, 1.)
     }
 }
 fn group_color(category: &str) -> Retained<NSColor> {
     if category == "personal" {
-        NSColor::systemPinkColor()
+        NSColor::tertiaryLabelColor()
     } else {
-        NSColor::systemIndigoColor()
-    }
-}
-fn category_label(category: &str) -> &'static str {
-    if category == "personal" {
-        "Personal"
-    } else {
-        "Work"
-    }
-}
-fn estimate_text(sp: &store::Split) -> String {
-    if sp.events == 0 || sp.unpriced == sp.events {
-        "no estimate".into()
-    } else if sp.unpriced > 0 {
-        format!("${} + unpriced", with_cents(sp.estimate))
-    } else {
-        format!("${}", with_cents(sp.estimate))
+        NSColor::labelColor()
     }
 }
 fn csv_field(v: &str) -> String {
@@ -418,7 +411,11 @@ impl Page {
         }
     }
 }
-type ScanMessage = Result<Scan, String>;
+struct ScanResult {
+    scan: Scan,
+    widget_warning: bool,
+}
+type ScanMessage = Result<ScanResult, String>;
 type UpdateMessage = (bool, Result<Option<Release>, String>);
 type QueryMessage = (u64, Result<Summary, String>);
 struct State {
@@ -446,6 +443,7 @@ struct State {
     nav_bg: Vec<Retained<NSBox>>,
     page: Page,
     db: PathBuf,
+    widget_dir: Option<PathBuf>,
     roots: Roots,
     summary: Option<Summary>,
     scan_tx: Sender<ScanMessage>,
@@ -456,6 +454,7 @@ struct State {
     last_started: Option<Instant>,
     last_updated: Option<String>,
     last_scan: Option<Scan>,
+    widget_warning: bool,
     error: Option<String>,
     generation: u64,
     rate_fields: Vec<Retained<NSTextField>>,
@@ -708,7 +707,7 @@ impl Delegate {
         put(
             &sidebar,
             mtm,
-            "Local usage",
+            "Codex + Claude Code",
             rect(62., brand_y + 1., 150., 14.),
             Sty::new(11., W_REGULAR).secondary(),
         );
@@ -797,7 +796,7 @@ impl Delegate {
             &content,
             mtm,
             "Overview",
-            rect(left, WINDOW_H - 74., 420., 32.),
+            rect(left, WINDOW_H - 74., 285., 32.),
             Sty::new(26., W_SEMIBOLD),
         );
         let subtitle = put(
@@ -811,7 +810,7 @@ impl Delegate {
         let refresh = button(
             mtm,
             "Refresh",
-            rect(right_edge - 104., WINDOW_H - 72., 104., 28.),
+            rect(right_edge - 104., WINDOW_H - 132., 104., 28.),
             self.as_ref(),
             sel!(refreshNow:),
         );
@@ -821,7 +820,7 @@ impl Delegate {
         content.addSubview(&refresh);
         let period = popup(
             mtm,
-            rect(right_edge - 104. - 8. - 140., WINDOW_H - 72., 140., 28.),
+            rect(right_edge - 104. - 8. - 140., WINDOW_H - 132., 140., 28.),
             &["All time", "Last 24 hours", "Last 7 days", "Last 30 days"],
             self.as_ref(),
             sel!(filterChanged:),
@@ -830,7 +829,7 @@ impl Delegate {
         content.addSubview(&period);
         let category = popup(
             mtm,
-            rect(right_edge - 104. - 8. - 140. - 8. - 128. - 8. - 140., WINDOW_H - 72., 140., 28.),
+            rect(right_edge - 104. - 8. - 140. - 8. - 128. - 8. - 140., WINDOW_H - 132., 140., 28.),
             &["All categories", "Work", "Personal"],
             self.as_ref(),
             sel!(filterChanged:),
@@ -839,7 +838,7 @@ impl Delegate {
         content.addSubview(&category);
         let source = popup(
             mtm,
-            rect(right_edge - 104. - 8. - 140. - 8. - 128., WINDOW_H - 72., 128., 28.),
+            rect(right_edge - 104. - 8. - 140. - 8. - 128., WINDOW_H - 132., 128., 28.),
             &["Both sources", "Codex", "Claude"],
             self.as_ref(),
             sel!(filterChanged:),
@@ -904,6 +903,7 @@ impl Delegate {
             nav_bg,
             page: Page::Overview,
             db: data.join("usage.sqlite"),
+            widget_dir: if demo { None } else { widget_container() },
             roots: if demo {
                 Roots::for_home(std::path::Path::new("/nonexistent-usage-lens-demo"))
             } else {
@@ -918,6 +918,7 @@ impl Delegate {
             last_started: None,
             last_updated: None,
             last_scan: None,
+            widget_warning: false,
             error: None,
             generation: 0,
             rate_fields: Vec::new(),
@@ -1175,9 +1176,17 @@ impl Delegate {
         s.status_dot.setFillColor(&NSColor::systemBlueColor());
         s.refresh.setEnabled(false);
         s.refresh.setTitle(ns_string!("Refreshing…"));
-        let (roots, db, tx) = (s.roots.clone(), s.db.clone(), s.scan_tx.clone());
+        let (roots, db, tx, widget_dir, demo) = (
+            s.roots.clone(), s.db.clone(), s.scan_tx.clone(), s.widget_dir.clone(), s.demo,
+        );
         thread::spawn(move || {
-            let result = collector::collect(&roots, &db).map_err(|e| format!("{e:#}"));
+            let result = collector::collect(&roots, &db).map(|scan| {
+                let widget_warning = if demo { false } else if let Some(dir) = widget_dir {
+                    store::open(&db).and_then(|c| widget_snapshot::build(&c))
+                        .and_then(|snapshot| widget_snapshot::write(&snapshot, &dir)).is_err()
+                } else { true };
+                ScanResult { scan, widget_warning }
+            }).map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
         });
     }
@@ -1235,9 +1244,10 @@ impl Delegate {
             while let Ok(result) = s.scan_rx.try_recv() {
                 s.scanning = false;
                 match result {
-                    Ok(scan) => {
+                    Ok(result) => {
                         s.last_updated = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
-                        s.last_scan = Some(scan);
+                        s.last_scan = Some(result.scan);
+                        s.widget_warning = result.widget_warning;
                         s.error = None;
                     }
                     Err(err) => s.error = Some(err),
@@ -1282,6 +1292,9 @@ impl Delegate {
                     }
                     if scan.malformed > 0 {
                         issues.push(format!("{} malformed lines skipped", scan.malformed));
+                    }
+                    if s.widget_warning {
+                        issues.push("Widget summary unavailable".to_string());
                     }
                     healthy = issues.is_empty();
                     let end = if issues.is_empty() {
@@ -1395,7 +1408,7 @@ impl Delegate {
         for (i, (b, bg)) in s.nav.iter().zip(s.nav_bg.iter()).enumerate() {
             let on = i == selected;
             let fill = if on {
-                NSColor::controlAccentColor().colorWithAlphaComponent(0.16)
+                NSColor::secondaryLabelColor().colorWithAlphaComponent(0.14)
             } else {
                 NSColor::clearColor()
             };
@@ -1405,7 +1418,7 @@ impl Delegate {
                 if on { W_SEMIBOLD } else { W_MEDIUM },
             )));
             let tint = if on {
-                NSColor::controlAccentColor()
+                NSColor::labelColor()
             } else {
                 NSColor::secondaryLabelColor()
             };
@@ -1441,9 +1454,11 @@ impl Delegate {
         let mut doc = None;
         match s.page {
             Page::Overview => {
-                self.render_overview(&body, h, w, data, s.period.indexOfSelectedItem() != 0)
+                doc = Some(self.render_overview(&body, h, w, data,
+                    s.period.indexOfSelectedItem() != 0,
+                    s.category.indexOfSelectedItem() != 0, scroll_top));
             }
-            Page::Insights => self.render_insights(&body, h, w, data),
+            Page::Insights => self.render_insights(&body, h, w, data, false),
             Page::Models => {
                 doc = self.render_groups(&body, h, w, data, true, scroll_top).1;
             }
@@ -1458,284 +1473,79 @@ impl Delegate {
     }
 
     // ---- Overview ------------------------------------------------------------------------
-    fn render_overview(&self, body: &NSView, h: f64, w: f64, s: &Summary, filtered: bool) {
+    fn render_overview(&self, body: &NSView, h: f64, w: f64, s: &Summary, filtered: bool, category_filtered: bool, scroll_top: f64) -> Retained<NSView> {
         let mtm = self.mtm();
+        // The overview remains usable on smaller Mac windows without clipping the cards.
+        let (canvas, height) = scroller(body, mtm, rect(0., 0., w, h), 708., scroll_top);
         let total = s.uncached + s.cache_read + s.cache_write + s.output;
-
-        // KPI row.
-        let kpi_h = 108.;
-        let kw = (w - 3. * GAP) / 4.;
-        let (cost, cost_note) = if s.events == 0 {
-            ("—".to_owned(), "No usage in this period".to_owned())
-        } else if s.unpriced == s.events {
-            ("Not priced".to_owned(), "Add rates under Rates".to_owned())
-        } else if s.unpriced > 0 {
-            (
-                format!("${}", with_cents(s.estimate)),
-                format!("+ {} records unpriced", number(s.unpriced)),
-            )
-        } else {
-            (
-                format!("${}", with_cents(s.estimate)),
-                "All records priced".to_owned(),
-            )
-        };
-        let kpis = [
-            (
-                "Total tokens",
-                compact_precise(total),
-                format!("{} tokens", number(total)),
-                NSColor::systemBlueColor(),
-            ),
-            (
-                "Threads / sessions",
-                number(s.threads),
-                "With recorded usage".to_owned(),
-                NSColor::systemPurpleColor(),
-            ),
-            (
-                "Usage records",
-                number(s.events),
-                "Responses, not user turns".to_owned(),
-                NSColor::systemTealColor(),
-            ),
-            (
-                "API estimate",
-                cost,
-                cost_note,
-                NSColor::systemOrangeColor(),
-            ),
-        ];
-        for (i, (name, value, note, color)) in kpis.iter().enumerate() {
-            let x = (i as f64) * (kw + GAP);
-            let y = h - kpi_h;
-            card(body, mtm, rect(x, y, kw, kpi_h));
-            dot(body, mtm, x + CARD_PAD - 2., y + kpi_h - 28., 8., color);
-            caption(
-                body,
-                mtm,
-                name,
-                rect(x + CARD_PAD + 12., y + kpi_h - 31., kw - 2. * CARD_PAD - 12., 14.),
-                false,
-            );
-            put(
-                body,
-                mtm,
-                value,
-                rect(x + CARD_PAD, y + 38., kw - 2. * CARD_PAD, 34.),
-                Sty::new(30., W_SEMIBOLD).mono(),
-            );
-            put(
-                body,
-                mtm,
-                &fit(note, kw - 2. * CARD_PAD, 11.),
-                rect(x + CARD_PAD, y + 16., kw - 2. * CARD_PAD, 16.),
-                Sty::new(11., W_REGULAR).secondary(),
-            );
+        let card_h = 150.;
+        let y = height - card_h;
+        let left_w = ((w - GAP) * 0.56).floor();
+        let right_x = left_w + GAP;
+        let right_w = w - right_x;
+        card(&canvas, mtm, rect(0., y, left_w, card_h));
+        card(&canvas, mtm, rect(right_x, y, right_w, card_h));
+        put(&canvas, mtm, "Total tokens", rect(CARD_PAD, y + 119., left_w - 2. * CARD_PAD, 16.), Sty::new(12., W_REGULAR).secondary());
+        put(&canvas, mtm, &compact_precise(total), rect(CARD_PAD, y + 71., (left_w - 220.).max(150.), 43.), Sty::new(37., W_SEMIBOLD).mono());
+        put(&canvas, mtm, &format!("{} tokens", number(total)), rect(CARD_PAD, y + 54., (left_w - 210.).max(150.), 15.), Sty::new(11., W_REGULAR).secondary().mono());
+        let detail_x = left_w - CARD_PAD - 166.;
+        for (i, (name, value)) in [("Threads", s.threads), ("Records", s.events)].iter().enumerate() {
+            let x = detail_x + i as f64 * 84.;
+            put(&canvas, mtm, name, rect(x, y + 97., 80., 14.), Sty::new(10., W_REGULAR).secondary());
+            put(&canvas, mtm, &compact(*value), rect(x, y + 73., 80., 20.), Sty::new(16., W_SEMIBOLD).mono());
         }
-
-        // Work vs Personal split, independent of the category filter.
-        let sh = 118.;
-        let sy = h - kpi_h - GAP - sh;
-        card(body, mtm, rect(0., sy, w, sh));
-        put(
-            body,
-            mtm,
-            "Work vs Personal",
-            rect(CARD_PAD, sy + sh - 36., 220., 18.),
-            Sty::new(14., W_SEMIBOLD),
-        );
-        let export = button(
-            mtm,
-            "Export CSV…",
-            rect(w - CARD_PAD - 112., sy + sh - 40., 112., 26.),
-            self.as_ref(),
-            sel!(exportCsv:),
-        );
-        export.setImage(symbol("square.and.arrow.up", "Export").as_deref());
-        export.setImagePosition(NSCellImagePosition::ImageLeading);
-        body.addSubview(&export);
-        let split_total: i64 = s.split.iter().map(|x| x.tokens).sum();
-        let bar_w = w - 2. * CARD_PAD;
-        rounded(
-            body,
-            mtm,
-            rect(CARD_PAD, sy + sh - 62., bar_w, 10.),
-            5.,
-            &NSColor::quaternaryLabelColor(),
-        );
-        if split_total > 0 {
-            let mut x = CARD_PAD;
-            let nonzero = s.split.iter().filter(|x| x.tokens > 0).count() as f64;
-            let usable = bar_w - 2. * (nonzero - 1.).max(0.);
-            for sp in s.split.iter().filter(|x| x.tokens > 0) {
-                let seg = (usable * (sp.tokens as f64) / (split_total as f64)).max(4.);
-                rounded(
-                    body,
-                    mtm,
-                    rect(x, sy + sh - 62., seg, 10.),
-                    5.,
-                    &group_color(&sp.category),
-                );
-                x += seg + 2.;
-            }
-        }
-        let half = bar_w / 2.;
-        for (i, sp) in s.split.iter().enumerate() {
-            let x = CARD_PAD + (i as f64) * half;
-            dot(body, mtm, x, sy + sh - 85. + 4., 8., &group_color(&sp.category));
-            put(
-                body,
-                mtm,
-                &format!(
-                    "{}  ·  {}",
-                    category_label(&sp.category),
-                    percent(sp.tokens, split_total)
-                ),
-                rect(x + 14., sy + sh - 86., half - 20., 16.),
-                Sty::new(12., W_MEDIUM),
-            );
-            put(
-                body,
-                mtm,
-                &fit(
-                    &format!(
-                        "{} tokens  ·  {} threads  ·  {}",
-                        compact_precise(sp.tokens),
-                        number(sp.threads),
-                        estimate_text(sp)
-                    ),
-                    half - 20.,
-                    11.,
-                ),
-                rect(x + 14., sy + sh - 105., half - 20., 15.),
-                Sty::new(11., W_REGULAR).secondary().mono(),
-            );
-        }
-
-        // Token breakdown: a single stacked bar plus a four-column legend.
-        let bh = 176.;
-        let by = sy - GAP - bh;
-        card(body, mtm, rect(0., by, w, bh));
-        put(
-            body,
-            mtm,
-            "Token breakdown",
-            rect(CARD_PAD, by + bh - 36., 300., 18.),
-            Sty::new(14., W_SEMIBOLD),
-        );
-        put(
-            body,
-            mtm,
-            "Input and output from recorded usage",
-            rect(w - CARD_PAD - 320., by + bh - 35., 320., 16.),
-            Sty::new(11., W_REGULAR).tertiary().right(),
-        );
-        let values = [s.uncached, s.cache_read, s.cache_write, s.output];
-        let bar_w = w - 2. * CARD_PAD;
-        let bar_y = by + bh - 68.;
-        rounded(
-            body,
-            mtm,
-            rect(CARD_PAD, bar_y, bar_w, 14.),
-            7.,
-            &NSColor::quaternaryLabelColor(),
-        );
+        let codex = *s.source_totals.get("codex").unwrap_or(&0);
+        let claude = *s.source_totals.get("claude").unwrap_or(&0);
+        let bar_w = left_w - 2. * CARD_PAD;
+        rounded(&canvas, mtm, rect(CARD_PAD, y + 36., bar_w, 7.), 3., &NSColor::quaternaryLabelColor());
         if total > 0 {
-            let mut x = CARD_PAD;
-            let nonzero = values.iter().filter(|v| **v > 0).count() as f64;
-            let usable = bar_w - 2. * (nonzero - 1.).max(0.);
-            for (i, v) in values.iter().enumerate() {
-                if *v <= 0 {
-                    continue;
-                }
-                let seg = (usable * (*v as f64) / (total as f64)).max(4.);
-                rounded(body, mtm, rect(x, bar_y, seg, 14.), 4., &category_color(i));
-                x += seg + 2.;
-            }
+            let cw = bar_w * codex as f64 / total as f64;
+            let aw = bar_w * claude as f64 / total as f64;
+            if cw > 0. { rounded(&canvas, mtm, rect(CARD_PAD, y + 36., cw, 7.), 3., &source_color("codex")); }
+            if aw > 0. { rounded(&canvas, mtm, rect(CARD_PAD + cw, y + 36., aw, 7.), 3., &source_color("claude")); }
         }
-        let names = ["Uncached input", "Cache reads", "Cache writes", "Output"];
-        let cw = bar_w / 4.;
-        for (i, name) in names.iter().enumerate() {
-            let x = CARD_PAD + (i as f64) * cw;
-            dot(body, mtm, x, by + bh - 100. + 4., 8., &category_color(i));
-            put(
-                body,
-                mtm,
-                name,
-                rect(x + 14., by + bh - 101., cw - 20., 16.),
-                Sty::new(12., W_MEDIUM).secondary(),
-            );
-            put(
-                body,
-                mtm,
-                &number(values[i]),
-                rect(x, by + bh - 132., cw - 12., 24.),
-                Sty::new(18., W_SEMIBOLD).mono(),
-            );
-            put(
-                body,
-                mtm,
-                &percent(values[i], total),
-                rect(x, by + bh - 152., cw - 12., 16.),
-                Sty::new(11., W_REGULAR).secondary().mono(),
-            );
-        }
+        dot(&canvas, mtm, CARD_PAD, y + 17., 7., &source_color("codex"));
+        put(&canvas, mtm, &format!("Codex {} · {}", compact(codex), percent(codex, total)), rect(CARD_PAD + 12., y + 13., (bar_w / 2. - 15.).max(30.), 16.), Sty::new(11., W_MEDIUM).mono());
+        dot(&canvas, mtm, CARD_PAD + bar_w / 2., y + 17., 7., &source_color("claude"));
+        put(&canvas, mtm, &format!("Claude {} · {}", compact(claude), percent(claude, total)), rect(CARD_PAD + bar_w / 2. + 12., y + 13., (bar_w / 2. - 15.).max(30.), 16.), Sty::new(11., W_MEDIUM).mono());
 
-        // Notes.
+        put(&canvas, mtm, "API-equivalent estimate", rect(right_x + CARD_PAD, y + 119., right_w - 2. * CARD_PAD, 16.), Sty::new(12., W_REGULAR).secondary());
+        let estimate = if s.events == 0 || s.unpriced == s.events { "Not priced".to_owned() } else { format!("${}", with_cents(s.estimate)) };
+        put(&canvas, mtm, &estimate, rect(right_x + CARD_PAD, y + 71., right_w - 2. * CARD_PAD, 43.), Sty::new(34., W_SEMIBOLD).mono());
+        let note = if s.unpriced > 0 { format!("{} records unpriced · not a bill", number(s.unpriced)) } else { "From your rates · not a bill".to_owned() };
+        put(&canvas, mtm, &fit(&note, right_w - 2. * CARD_PAD, 11.), rect(right_x + CARD_PAD, y + 54., right_w - 2. * CARD_PAD, 15.), Sty::new(11., W_REGULAR).secondary());
+        let work = s.split.iter().find(|v| v.category == "work");
+        let personal = s.split.iter().find(|v| v.category == "personal");
+        let work_n = work.map_or(0, |v| v.tokens);
+        let personal_n = personal.map_or(0, |v| v.tokens);
+        let split_total = work_n + personal_n;
+        let rw = right_w - 2. * CARD_PAD;
+        rounded(&canvas, mtm, rect(right_x + CARD_PAD, y + 36., rw, 7.), 3., &NSColor::quaternaryLabelColor());
+        if split_total > 0 {
+            let ww = rw * work_n as f64 / split_total as f64;
+            if ww > 0. { rounded(&canvas, mtm, rect(right_x + CARD_PAD, y + 36., ww, 7.), 3., &group_color("work")); }
+            if rw - ww > 0. { rounded(&canvas, mtm, rect(right_x + CARD_PAD + ww, y + 36., rw - ww, 7.), 3., &group_color("personal")); }
+        }
+        let split_note = if category_filtered { "All categories · " } else { "" };
+        put(&canvas, mtm, &format!("{}Work {}   ·   Personal {}", split_note, compact(work_n), compact(personal_n)), rect(right_x + CARD_PAD, y + 13., rw, 16.), Sty::new(11., W_MEDIUM).mono());
+
+        let notes_h = 24.;
+        let insights_h = y - GAP - notes_h;
+        let insights = NSView::initWithFrame(NSView::alloc(mtm), rect(0., notes_h, w, insights_h));
+        canvas.addSubview(&insights);
+        self.render_insights(&insights, insights_h, w, s, true);
         let mut notes = Vec::new();
-        if s.excluded > 0 {
-            notes.push(format!(
-                "{} records could not be counted.",
-                number(s.excluded)
-            ));
-        }
-        if s.incomplete > 0 {
-            notes.push(format!(
-                "{} records have incomplete fields.",
-                number(s.incomplete)
-            ));
-        }
-        if s.conflicting_turns > 0 {
-            notes.push(format!(
-                "{} Codex turns have conflicting counters; structured usage is shown.",
-                number(s.conflicting_turns)
-            ));
-        }
-        if filtered && s.undated > 0 {
-            notes.push(format!(
-                "{} undated records are excluded from this period.",
-                number(s.undated)
-            ));
-        }
-        if s.reasoning > 0 {
-            notes.push(format!(
-                "Reasoning: {} tokens, included in output where reported.",
-                number(s.reasoning)
-            ));
-        }
-        notes.push("Only history collected by this app on this Mac is included. Rates produce API-equivalent estimates, not subscription bills.".into());
-        let ny = by - GAP - 112.;
-        if ny >= 0. {
-            card(body, mtm, rect(0., ny, w, 112.));
-            put(
-                body,
-                mtm,
-                "About these numbers",
-                rect(CARD_PAD, ny + 112. - 36., 300., 18.),
-                Sty::new(14., W_SEMIBOLD),
-            );
-            let note = NSTextField::wrappingLabelWithString(&text(&notes.join("\n")), mtm);
-            note.setFrame(rect(CARD_PAD, ny + 12., w - 2. * CARD_PAD, 112. - 52.));
-            note.setFont(Some(&NSFont::systemFontOfSize_weight(12., W_REGULAR)));
-            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            note.setAutoresizingMask(Mask::ViewMinYMargin);
-            body.addSubview(&note);
-        }
+        if s.incomplete > 0 { notes.push(format!("{} incomplete", number(s.incomplete))); }
+        if s.excluded > 0 { notes.push(format!("{} excluded", number(s.excluded))); }
+        if s.conflicting_turns > 0 { notes.push(format!("{} conflicting turns", number(s.conflicting_turns))); }
+        if filtered && s.undated > 0 { notes.push(format!("{} undated excluded", number(s.undated))); }
+        if s.reasoning > 0 { notes.push(format!("{} reasoning tokens included in output", number(s.reasoning))); }
+        if !notes.is_empty() { put(&canvas, mtm, &fit(&notes.join("  ·  "), w, 11.), rect(0., 3., w, 16.), Sty::new(11., W_REGULAR).secondary()); }
+        canvas
     }
 
     // ---- Insights ------------------------------------------------------------------------
-    fn render_insights(&self, body: &NSView, h: f64, w: f64, s: &Summary) {
+    fn render_insights(&self, body: &NSView, h: f64, w: f64, s: &Summary, bars: bool) {
         let mtm = self.mtm();
         let daily: Vec<i64> = s.days.iter().map(|d| d.tokens).collect();
         let peak = daily.iter().copied().max().unwrap_or(0);
@@ -1807,7 +1617,7 @@ impl Delegate {
         let trend = ChartView::new(
             mtm,
             rect(chart_x, chart_y, chart_w, chart_h),
-            ChartData::Trend(daily.clone()),
+            if bars { ChartData::Bars(daily.clone()) } else { ChartData::Trend(daily.clone()) },
         );
         let daily_description = s
             .days
@@ -1819,7 +1629,7 @@ impl Delegate {
         trend.setAccessibilityLabel(Some(&text(&format!("Daily usage. {daily_description}"))));
         trend.setAutoresizingMask(Mask::ViewMinYMargin);
         body.addSubview(&trend);
-        if let Some((peak_i, _)) = daily.iter().enumerate().max_by_key(|(i, v)| (**v, usize::MAX - *i)) {
+        if let Some((peak_i, _)) = daily.iter().enumerate().max_by_key(|(i, v)| (**v, usize::MAX - *i)).filter(|_| !bars) {
             if peak > 0 && daily.len() > 1 {
                 let px = chart_x + 10. + (chart_w - 20.) * (peak_i as f64) / ((daily.len() - 1) as f64);
                 let py = chart_y + 4. + (chart_h - 12.) * (peak as f64) / (peak.max(1) as f64);

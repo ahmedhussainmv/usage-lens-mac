@@ -127,6 +127,8 @@ pub struct Summary {
     pub excluded: i64,
     pub conflicting_turns: i64,
     pub estimate: f64,
+    /// Exact source totals for the selected filters, independent of the group-row limit.
+    pub source_totals: HashMap<String, i64>,
     pub models: Vec<Group>,
     pub projects: Vec<Group>,
     pub efforts: Vec<Group>,
@@ -277,6 +279,15 @@ pub fn query(conn: &Connection, filter: &Filter) -> Result<Summary> {
           AND (?3='all' OR EXISTS (SELECT 1 FROM event_categories c WHERE c.id=events.id AND c.category=?3))
         GROUP BY thread,turn HAVING structured_count>0 AND legacy_count>0 AND legacy_tokens>structured_tokens)",
         params![filter.source,filter.since,filter.category], |r|r.get(0))?;
+    let mut source_stmt = conn.prepare("SELECT e.source, COALESCE(SUM(e.uncached+e.cache_read+e.cache_write+e.output),0)
+        FROM categorized_events_v2 e WHERE (?1='both' OR e.source=?1) AND (?2 IS NULL OR e.ts>=?2) AND (?3='all' OR e.category=?3) GROUP BY e.source")?;
+    let source_rows = source_stmt.query_map(params![filter.source,filter.since,filter.category], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    for row in source_rows {
+        let (source, tokens) = row?;
+        s.source_totals.insert(source, tokens);
+    }
     for (column, dest) in [
         ("model", &mut s.models),
         ("project", &mut s.projects),

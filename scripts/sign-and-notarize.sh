@@ -53,9 +53,14 @@ else
   notary_auth=(--apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID")
 fi
 
-# Hardened runtime and a secure timestamp are required for notarization.
-codesign --force --options runtime --timestamp --sign "$identity" "$app"
-codesign --verify --strict --verbose=2 "$app"
+# Sign the nested widget first, then seal the containing app.
+group="${USAGE_LENS_APP_GROUP:-3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens}"
+"$(dirname "$0")/widget-entitlements.sh" "$work/entitlements" "$group"
+widget="$app/Contents/PlugIns/UsageLensWidget.appex"
+[[ -d "$widget" ]] || { echo "Widget extension missing from app bundle." >&2; exit 1; }
+codesign --force --options runtime --timestamp --entitlements "$work/entitlements/widget.entitlements" --sign "$identity" "$widget"
+codesign --force --options runtime --timestamp --entitlements "$work/entitlements/app.entitlements" --sign "$identity" "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
 
 zip="$work/notarize.zip"
 ditto -c -k --keepParent "$app" "$zip"

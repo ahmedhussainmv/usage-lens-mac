@@ -2,7 +2,9 @@
 
 A private, native macOS app that shows how much you use **Codex** and **Claude Code**: tokens, sessions, models, projects and an API-equivalent cost estimate. Everything is computed on your Mac from the history files those tools already keep. There is no account, no analytics and no server.
 
-![Overview](docs/overview.png)
+![Overview using demo data](docs/overview.png)
+
+*Screenshot uses generated demo data.*
 
 ## Features
 
@@ -10,6 +12,7 @@ A private, native macOS app that shows how much you use **Codex** and **Claude C
 - **Work and Personal categories.** Choose a default on first launch, then move individual projects to Personal. Reports and CSV export can be split or filtered by category.
 - **API-equivalent estimates** from rates you enter yourself. They are comparisons, not invoices.
 - **Light, dark or automatic** appearance.
+- **Desktop widgets** for an overview, today's usage, cache reads, top models and the Work/Personal split on macOS 14 or later.
 - **Private by design.** See [PRIVACY.md](PRIVACY.md).
 
 ## Install
@@ -20,9 +23,13 @@ Download the DMG for your Mac from the [latest release](../../releases/latest) (
 shasum -a 256 Usage-Lens-macOS-arm64.dmg
 ```
 
-The version 0.2.0 DMG downloads and the apps inside are signed by AFIRINGE and notarized by Apple. The original ZIP files on that release were published earlier and are not notarized. See [signing setup](NOTARIZATION.md) for release details.
+The current DMG downloads and the apps inside are signed by AFIRINGE and notarized by Apple. See [signing setup](NOTARIZATION.md) for release details.
 
 Requires macOS 12 or later.
+
+### Desktop widgets
+
+On macOS 14 or later, open Usage Lens and let its first scan finish. Open the macOS widget gallery, search for Usage Lens, and add a widget to your desktop or Notification Center. Widgets show a locally shared summary and its last refresh time. The app scans while it is open; when it is closed the widgets show the last saved summary, and macOS decides when to refresh them.
 
 ## Build from source
 
@@ -33,6 +40,8 @@ cargo test --locked
 ./build-app.sh
 open "dist/Usage Lens.app"
 ```
+
+The default source build is ad-hoc signed for local development. Widgets need a consistently signed app and extension with the same valid macOS app-group entitlement; ad-hoc builds may not be able to share the widget summary. For a different signing team, set `USAGE_LENS_APP_GROUP` to that team's app-group identifier for both building and signing.
 
 To try the app without any real history, run it with demo data:
 
@@ -59,7 +68,7 @@ Open **About & updates** in the app. *Check for updates* makes a single HTTPS re
 
 ## Uninstall
 
-Quit the app and move it to the Trash. To remove its data as well, delete `~/Library/Application Support/Usage Lens Mac/`. Your Codex and Claude history files are never modified.
+Quit the app and move it to the Trash. To remove its data as well, delete `~/Library/Application Support/Usage Lens Mac/` and the local shared widget container `~/Library/Group Containers/3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens/`. Your Codex and Claude history files are never modified.
 
 ## Contributing
 
