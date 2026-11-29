@@ -11,8 +11,8 @@ group="${USAGE_LENS_APP_GROUP:-3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens}"
 export USAGE_LENS_APP_GROUP="$group"
 arch="${USAGE_LENS_ARCH:-$(uname -m)}"
 case "$arch" in
-  arm64) rust_target=aarch64-apple-darwin ;;
-  x86_64) rust_target=x86_64-apple-darwin ;;
+  arm64) rust_target=aarch64-apple-darwin; swift_target=arm64-apple-macosx12.0 ;;
+  x86_64) rust_target=x86_64-apple-darwin; swift_target=x86_64-apple-macosx12.0 ;;
   *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
 esac
 entitlements="$(mktemp -d)"
@@ -36,7 +36,14 @@ fi
 widget="$app_path/Contents/PlugIns/UsageLensWidget.appex"
 mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$app_path/Contents/PlugIns"
 cp Info.plist "$app_path/Contents/Info.plist"
-cp "target/$rust_target/release/usage-lens-mac" "$app_path/Contents/MacOS/usage-lens-mac"
+/usr/libexec/PlistBuddy -c "Add :UsageLensAppGroup string $group" "$app_path/Contents/Info.plist"
+mkdir -p "$project_dir/target/swift-app-module-cache-$arch"
+xcrun swiftc -swift-version 5 -O -parse-as-library -target "$swift_target" \
+  -module-cache-path "$project_dir/target/swift-app-module-cache-$arch" \
+  -import-objc-header app/UsageLensBridge.h app/*.swift \
+  "target/$rust_target/release/libusage_lens_mac.a" \
+  -framework SwiftUI -framework WidgetKit -framework AppKit -framework Foundation -framework CoreFoundation \
+  -lobjc -lc -lm -o "$app_path/Contents/MacOS/usage-lens-mac"
 cp assets/AppIcon.icns "$app_path/Contents/Resources/AppIcon.icns"
 ditto "$widget_build/UsageLensWidget.appex" "$widget"
 /usr/libexec/PlistBuddy -c "Set :UsageLensAppGroup $group" "$widget/Contents/Info.plist"

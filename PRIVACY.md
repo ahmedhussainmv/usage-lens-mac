@@ -4,7 +4,7 @@ Usage Lens is local-first.
 
 **Read:** `.jsonl` history files under `~/.codex/sessions`, `~/.codex/archived_sessions` and `~/.claude/projects`. They may contain private conversation text; the app does not store it.
 
-**Stored locally** in `~/Library/Application Support/Usage Lens Mac/usage.sqlite` (private permissions): token counters, model and effort names, hashed session identifiers, project folder names, parsing cursors, your rates, your Work/Personal choices and a few settings. No prompts, responses, file contents or API credentials.
+**Stored locally** in `~/Library/Application Support/Usage Lens Mac/usage.sqlite` (private permissions): token counters, model and effort names, hashed session identifiers, project folder names, parsing cursors, broad folder-category clues, your rates, your Work/Personal choices and a few settings. Suggestions do not store full folder paths. No prompts, responses, file contents or API credentials are stored.
 
 **Widgets:** A private local app-group file holds aggregate token totals, daily counts, category totals, the top model and project names, and its refresh time. It contains no prompts, responses, thread IDs or file paths. The widget reads that file locally; no data is uploaded. Project names may be visible on your desktop if you choose a large overview widget.
 

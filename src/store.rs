@@ -59,6 +59,11 @@ pub fn open(path: &Path) -> Result<Connection> {
           scope TEXT NOT NULL, source TEXT NOT NULL, key TEXT NOT NULL, category TEXT NOT NULL,
           PRIMARY KEY(scope,source,key)
         );
+        CREATE TABLE IF NOT EXISTS project_hints (
+          source TEXT NOT NULL, project TEXT NOT NULL, hint TEXT NOT NULL,
+          PRIMARY KEY(source,project,hint)
+        );
+        CREATE TABLE IF NOT EXISTS project_hint_files (id TEXT PRIMARY KEY);
         CREATE VIEW IF NOT EXISTS effective_events_v2 AS
           SELECT e.* FROM events e WHERE e.kind != 'legacy' OR NOT EXISTS
           (SELECT 1 FROM events s WHERE s.source=e.source AND s.thread=e.thread
@@ -300,7 +305,7 @@ pub fn query(conn: &Connection, filter: &Filter) -> Result<Summary> {
         // The column is selected only from this fixed list.
         let sql=format!("SELECT e.{column}, e.source, {}, COUNT(*), SUM(e.uncached), SUM(e.cache_read), SUM(e.cache_write), SUM(e.output)
             FROM categorized_events_v2 e WHERE (?1='both' OR e.source=?1) AND (?2 IS NULL OR e.ts>=?2) AND (?3='all' OR e.category=?3)
-            GROUP BY e.{column},e.source{} ORDER BY SUM(e.uncached+e.cache_read+e.cache_write+e.output) DESC LIMIT 500",
+            GROUP BY e.{column},e.source{} ORDER BY SUM(e.uncached+e.cache_read+e.cache_write+e.output) DESC",
             if column=="model" {"e.effort"} else {"''"}, if column=="model" {",e.effort"} else {""});
         let mut statement = conn.prepare(&sql)?;
         let rows = statement.query_map(params![filter.source, filter.since, filter.category], |r| {

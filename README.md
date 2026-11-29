@@ -1,6 +1,6 @@
 # Usage Lens
 
-A private, native macOS app that shows how much you use **Codex** and **Claude Code**: tokens, sessions, models, projects and an API-equivalent cost estimate. Everything is computed on your Mac from the history files those tools already keep. There is no account, no analytics and no server.
+A private, native SwiftUI macOS app that shows how much you use **Codex** and **Claude Code**: tokens, sessions, models, projects and an API-equivalent cost estimate. Everything is computed on your Mac from the history files those tools already keep. There is no account, no analytics and no server.
 
 ![Overview using demo data](docs/overview.png)
 
@@ -9,7 +9,9 @@ A private, native macOS app that shows how much you use **Codex** and **Claude C
 ## Features
 
 - **Overview, Insights, Models and Projects** views with source, period and category filters.
+- **Search and navigation.** Search projects, models, effort and saved rates; collapse the sidebar to make more room.
 - **Work and Personal categories.** Choose a default on first launch, then move individual projects to Personal. Reports and CSV export can be split or filtered by category.
+- **Project suggestions.** Review folder-based suggestions individually or accept selected suggestions together. Nothing changes until you approve it.
 - **API-equivalent estimates** from default or custom rates. They are comparisons, not invoices.
 - **Default model rates** are included and can be refreshed from the providers' public pricing pages on request. Custom rates are never overwritten.
 - **Light, dark or automatic** appearance.
@@ -53,6 +55,8 @@ To try the app without any real history, run it with demo data:
 ## What it reads
 
 Only `.jsonl` history files under `~/.codex/sessions`, `~/.codex/archived_sessions` and `~/.claude/projects`. It stores counters and metadata (not prompts or responses) in `~/Library/Application Support/Usage Lens Mac/`, plus your rates and category choices. Project names are the last folder name recorded in the history.
+
+Suggestions use broad folder clues from recorded working-directory metadata and categories you explicitly assigned to the same project name in the other source. They are local, require no model calls, and are not proof of what a task was for. Conflicting or unclear clues are left for manual review; full folder paths are not stored for suggestions.
 
 ## How the numbers work
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     os::unix::fs::MetadataExt,
@@ -45,7 +46,7 @@ impl Roots {
     }
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, Serialize)]
 pub struct Scan {
     pub codex_present: bool,
     pub archive_present: bool,
@@ -113,6 +114,106 @@ fn project(v: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("Unknown project")
         .to_owned()
+}
+
+fn metadata_cwd<'a>(source: &str, entry: &'a Value) -> Option<&'a str> {
+    if source == "codex" {
+        if !matches!(string(entry, "type"), Some("session_meta" | "turn_context")) {
+            return None;
+        }
+        string(entry.get("payload")?, "cwd")
+    } else if string(entry, "type") == Some("assistant") {
+        string(entry, "cwd")
+    } else {
+        None
+    }
+}
+
+/// Store only broad folder clues, never the path or conversation text.
+fn observe_cwd(
+    conn: &rusqlite::Connection,
+    source: &str,
+    cwd: &str,
+    seen: &mut HashSet<(String, String)>,
+) -> Result<()> {
+    let name = project(cwd);
+    if name == "Unknown project" {
+        return Ok(());
+    }
+    let mut work = false;
+    let mut personal = false;
+    for part in cwd.split(['/', '\\']) {
+        match part.to_ascii_lowercase().as_str() {
+            "work" | "work-projects" | "work projects" | "client" | "clients" | "company"
+            | "business" => work = true,
+            "personal" | "personal-projects" | "personal projects" | "hobby" | "hobbies"
+            | "side-projects" | "side projects" => personal = true,
+            _ => {}
+        }
+    }
+    let clues: &[&str] = match (work, personal) {
+        (true, true) => &["work", "personal"],
+        (true, false) => &["work"],
+        (false, true) => &["personal"],
+        (false, false) => &["unknown"],
+    };
+    for clue in clues {
+        if seen.insert((name.clone(), (*clue).into())) {
+            conn.execute(
+                "INSERT OR IGNORE INTO project_hints(source,project,hint) VALUES (?1,?2,?3)",
+                params![source, name, clue],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Inspect a bounded prefix once for already-collected files, so an upgrade can
+/// suggest categories without resetting the usage cursor or rereading history.
+fn backfill_hints(
+    conn: &mut rusqlite::Connection,
+    file: &mut File,
+    source: &str,
+    key: &str,
+) -> Result<()> {
+    let done: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_hint_files WHERE id=?1)",
+        [key],
+        |r| r.get(0),
+    )?;
+    if done {
+        return Ok(());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let tx = conn.transaction()?;
+    {
+        let mut reader = BufReader::new((&mut *file).take(256 * 1024));
+        let mut line = Vec::new();
+        let mut seen = HashSet::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if line.last() != Some(&b'\n') {
+                break;
+            }
+            if memmem::find(&line, b"\"cwd\"").is_none() {
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_slice::<Value>(&line) {
+                if let Some(cwd) = metadata_cwd(source, &entry) {
+                    observe_cwd(&tx, source, cwd, &mut seen)?;
+                }
+            }
+        }
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO project_hint_files(id) VALUES (?1)",
+        [key],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 fn display(s: &str, default: &str) -> String {
     if s.is_empty() {
@@ -449,6 +550,7 @@ fn scan_file(
         )
         .optional()?;
     let mut file = File::open(path)?;
+    backfill_hints(conn, &mut file, source, &key)?;
     let mut offset = 0u64;
     let mut state = State::default();
     if let Some((old, old_anchor, old_state)) = saved {
@@ -470,6 +572,7 @@ fn scan_file(
     let tx = conn.transaction()?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
     let mut line = Vec::new();
+    let mut seen_hints = HashSet::new();
     loop {
         line.clear();
         let n = reader.read_until(b'\n', &mut line)?;
@@ -500,8 +603,18 @@ fn scan_file(
             continue;
         }
         match serde_json::from_slice::<Value>(&line) {
-            Ok(v) if source == "codex" => codex(&tx, &mut state, &v, &line, filename)?,
-            Ok(v) => claude(&tx, &v, &key, offset - n as u64)?,
+            Ok(v) if source == "codex" => {
+                if let Some(cwd) = metadata_cwd(source, &v) {
+                    observe_cwd(&tx, source, cwd, &mut seen_hints)?;
+                }
+                codex(&tx, &mut state, &v, &line, filename)?;
+            }
+            Ok(v) => {
+                if let Some(cwd) = metadata_cwd(source, &v) {
+                    observe_cwd(&tx, source, cwd, &mut seen_hints)?;
+                }
+                claude(&tx, &v, &key, offset - n as u64)?;
+            }
             Err(_) => {
                 stats.malformed += 1;
                 let id = hash(&["malformed", &key, &(offset - n as u64).to_string()]);

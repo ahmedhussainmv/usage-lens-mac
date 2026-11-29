@@ -88,6 +88,9 @@ pub fn seed(db: &Path) -> Result<()> {
             store::set_category(&tx, "project", source, project, category)?;
         }
     }
+    // Synthetic, reviewable examples for the demo's suggestions section.
+    tx.execute("INSERT OR IGNORE INTO project_hints VALUES ('claude','storefront-web','work')", [])?;
+    tx.execute("INSERT OR IGNORE INTO project_hints VALUES ('codex','mobile-app','work')", [])?;
     // Round example rates (USD per million tokens), only so the estimate has something to show.
     for (source, model, rates) in [
         ("claude", "claude-sonnet-5-5", [3.0, 0.3, 3.75, 15.0]),

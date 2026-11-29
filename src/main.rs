@@ -32,13 +32,7 @@ fn main() -> anyhow::Result<()> {
             println!("{source}: responses/events={} threads={} uncached={} cache_read={} cache_write={} output={} incomplete={} undated={} excluded={} conflicting_turns={}",s.events,s.threads,s.uncached,s.cache_read,s.cache_write,s.output,s.incomplete,s.undated,s.excluded,s.conflicting_turns);
         }
     } else {
-        if args.iter().any(|a| a == "--demo") {
-            std::env::set_var("USAGE_LENS_DEMO", "1");
-        }
-        #[cfg(target_os = "macos")]
-        usage_lens_mac::ui::run()?;
-        #[cfg(not(target_os = "macos"))]
-        anyhow::bail!("The native interface currently requires macOS.");
+        anyhow::bail!("Open Usage Lens.app to use the SwiftUI interface.");
     }
     Ok(())
 }

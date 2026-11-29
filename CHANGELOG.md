@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+- Rebuilt the native Mac interface in SwiftUI.
+- Added local Work and Personal project suggestions, with individual and bulk review.
+
 ## 0.3.2
 - Corrected macOS widget extension startup.
 
