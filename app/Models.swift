@@ -101,7 +101,6 @@ struct RateUpdateResult: Decodable {
     let customPreserved: Int
     let newerAlreadyInstalled: Bool
 }
-struct ReleaseInfo: Decodable { let version: String; let url: String; let notes: String }
 struct ReportRow: Decodable {
     let category: String; let source: String; let project: String; let model: String
     let events: Int64; let uncached: Int64; let cacheRead: Int64; let cacheWrite: Int64; let output: Int64
@@ -164,9 +163,6 @@ final class UsageModel: ObservableObject {
     @Published var error: String?
     @Published var scanning = false
     @Published var updatingRates = false
-    @Published var checkingUpdate = false
-    @Published var updateNote = ""
-    @Published var availableRelease: ReleaseInfo?
     @Published var rateNote = ""
     private let reportQueue = DispatchQueue(label: "usage-lens.report", qos: .utility)
     private let settingsQueue = DispatchQueue(label: "usage-lens.settings", qos: .utility)
@@ -178,7 +174,6 @@ final class UsageModel: ObservableObject {
     private var savedFolderRules: [FolderRule] = []
     private var rescanAfterCurrent = false
     private var started = false
-    private var checkedAutomaticUpdate = false
 
     init(engine: LocalEngine = LocalEngine()) { self.engine = engine }
 
@@ -218,10 +213,6 @@ final class UsageModel: ObservableObject {
                 switch result {
                 case .success(let value):
                     self.dashboard = value
-                    if let value, !self.checkedAutomaticUpdate {
-                        self.checkedAutomaticUpdate = true
-                        if value.autoUpdate { self.checkUpdate(manual: false) }
-                    }
                 case .failure(let error): self.error = error.localizedDescription
                 }
             }
@@ -399,21 +390,6 @@ final class UsageModel: ObservableObject {
                     if let value { self.rateNote = "Rates updated. \(value.customPreserved) custom rates kept." }
                     self.error = nil; self.reloadWidgets(); self.reload()
                 case .failure(let error): self.rateNote = "Rates not updated: \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-    func checkUpdate(manual: Bool = true) {
-        guard !checkingUpdate else { return }
-        checkingUpdate = true; updateNote = "Checking…"
-        let engine = self.engine
-        DispatchQueue.global(qos: .utility).async {
-            let result = Result { try engine.call("check_update", as: ReleaseInfo.self) }
-            DispatchQueue.main.async {
-                self.checkingUpdate = false
-                switch result {
-                case .success(let release): self.availableRelease = release; self.updateNote = release == nil ? "You are up to date." : "Version \(release!.version) is available."
-                case .failure(let error): if manual { self.updateNote = error.localizedDescription }
                 }
             }
         }

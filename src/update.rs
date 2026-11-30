@@ -1,7 +1,5 @@
-//! Update checks and feedback links. The app makes no network requests of its own:
-//! an update check runs the system `curl` once, only when the user asks for it
-//! (or has opted in to automatic checks), and sends nothing but the app version
-//! in the User-Agent header. Feedback only opens a pre-filled page in the browser.
+//! Legacy JSON update checks and feedback links for the local bridge.
+//! The SwiftUI app uses Sparkle for signed in-app updates.
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::process::Command;

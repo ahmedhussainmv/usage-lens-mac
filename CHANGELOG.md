@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+- Added signed, in-app updates and a Check for Updates command in the macOS application menu.
+- Preserved the optional automatic update-check preference and local usage privacy.
+
 ## 0.4.4
 - Added local Work and Personal folder rules for project suggestions.
 - Refreshed the sidebar, menus and surfaces to follow macOS appearance.

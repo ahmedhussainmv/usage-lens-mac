@@ -73,6 +73,18 @@ jobs:
           dmg="Usage-Lens-macOS-${RELEASE_ARCH}.dmg"
           ./scripts/sign-and-notarize.sh "dist/Usage Lens.app" "$dmg"
           ditto -c -k --keepParent "dist/Usage Lens.app" "Usage-Lens-macOS-${RELEASE_ARCH}.zip"
+      - name: Create signed in-app update feed
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SPARKLE_ED_PRIVATE_KEY" ]] || { echo '::error::Missing Sparkle update signing key.'; exit 1; }
+          sparkle="$(bash scripts/get-sparkle.sh)"
+          python3 scripts/create-appcast.py --arch "$RELEASE_ARCH" \
+            --archive "Usage-Lens-macOS-${RELEASE_ARCH}.zip" \
+            --sign-tool "$sparkle/bin/sign_update" --output "appcast-${RELEASE_ARCH}.xml" \
+            --repository "$GITHUB_REPOSITORY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: app-${{ matrix.arch }}
@@ -81,6 +93,7 @@ jobs:
           path: |
             Usage-Lens-macOS-*.zip
             Usage-Lens-macOS-*.dmg
+            appcast-*.xml
   release:
     if: github.event_name == 'push'
     needs: [preflight, build]
@@ -99,6 +112,7 @@ jobs:
           set -euo pipefail
           test -f Usage-Lens-macOS-arm64.dmg && test -f Usage-Lens-macOS-x86_64.dmg
           test -f Usage-Lens-macOS-arm64.zip && test -f Usage-Lens-macOS-x86_64.zip
+          test -f appcast-arm64.xml && test -f appcast-x86_64.xml
           sha256sum Usage-Lens-macOS-*.zip > SHA256SUMS.txt
           sha256sum Usage-Lens-macOS-*.dmg > SHA256SUMS-DMG.txt
           python3 - <<'PY'
@@ -110,4 +124,4 @@ jobs:
                          'notes':'A new signed and notarized Usage Lens release is available.'}, f)
           PY
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
-            Usage-Lens-macOS-*.zip Usage-Lens-macOS-*.dmg SHA256SUMS.txt SHA256SUMS-DMG.txt latest.json
+            Usage-Lens-macOS-*.zip Usage-Lens-macOS-*.dmg appcast-*.xml SHA256SUMS.txt SHA256SUMS-DMG.txt latest.json

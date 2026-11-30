@@ -70,7 +70,9 @@ Suggestions use broad folder clues from recorded working-directory metadata and 
 
 ## Updates and feedback
 
-Open **About & updates** in the app. *Check for updates* requests the latest release feed and sends only the app version; automatic checks are off by default. On **Rates**, *Update default rates* requests a fixed list of public provider pricing pages, without sending your usage. *Send feedback* opens a pre-filled GitHub issue in your browser. Please do not paste prompts, code or private project names into issues.
+Choose **Usage Lens → Check for Updates…** in the macOS menu bar, or open **About & updates**. Updates download and install inside the app after you choose to install them. The signed feed and update archive are verified before installation. Automatic checks are off by default and can be enabled in **About & updates**. Checks contact GitHub but do not send usage data. Versions before this updater was added need a one-time manual installation of a newer release.
+
+On **Rates**, *Update default rates* requests a fixed list of public provider pricing pages, without sending your usage. *Send feedback* opens a pre-filled GitHub issue in your browser. Please do not paste prompts, code or private project names into issues.
 
 ## Uninstall
 

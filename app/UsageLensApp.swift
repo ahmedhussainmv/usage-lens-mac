@@ -155,6 +155,7 @@ struct FilterBar: View {
 
 struct MainView: View {
     @StateObject private var model: UsageModel
+    @EnvironmentObject private var updates: UpdateController
     @State private var page: Page = .overview
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @State private var search = ""
@@ -227,6 +228,9 @@ struct MainView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .windowBackgroundColor))
         }.frame(minWidth: 860, minHeight: 620).environmentObject(model)
             .onAppear { model.start() }.onReceive(timer) { _ in model.refresh() }
+            .onReceive(model.$dashboard) { dashboard in
+                if let dashboard, !model.engine.demo { updates.migrateLegacyPreference(dashboard.autoUpdate) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .usageLensFocusSearch)) { _ in searchFocused = true }
             .sheet(isPresented: Binding(get: { model.dashboard.map { !$0.onboarded } ?? false }, set: { _ in })) {
                 OnboardingView().environmentObject(model)
@@ -246,8 +250,10 @@ struct OnboardingView: View {
 }
 
 struct UsageLensApp: App {
+    @StateObject private var updates = UpdateController()
     var body: some Scene {
-        WindowGroup("Usage Lens") { MainView() }.commands {
+        WindowGroup("Usage Lens") { MainView().environmentObject(updates) }.commands {
+            CommandGroup(after: .appInfo) { CheckForUpdatesButton(updates: updates) }
             CommandGroup(after: .textEditing) {
                 Button("Search Usage Lens") { NotificationCenter.default.post(name: .usageLensFocusSearch, object: nil) }
                     .keyboardShortcut("f", modifiers: .command)

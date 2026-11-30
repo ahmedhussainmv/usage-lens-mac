@@ -91,6 +91,7 @@ struct RatesPage: View {
 struct AboutPage: View {
     let data: Dashboard
     @EnvironmentObject var model: UsageModel
+    @EnvironmentObject private var updates: UpdateController
     var body: some View {
         VStack(spacing: 14) {
             Card {
@@ -102,14 +103,10 @@ struct AboutPage: View {
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
-                        Text(model.updateNote).font(.caption).foregroundColor(.secondary)
                     }
                     Text("A private, local view of your Codex and Claude Code usage.").foregroundColor(.secondary)
                     HStack {
-                        Button(model.checkingUpdate ? "Checking…" : "Check for updates") { model.checkUpdate() }.disabled(model.checkingUpdate)
-                        if let release = model.availableRelease, let url = URL(string: release.url) {
-                            Button("Download update") { NSWorkspace.shared.open(url) }.buttonStyle(.borderedProminent)
-                        }
+                        CheckForUpdatesButton(updates: updates)
                         Button("Send feedback…") { openFeedback() }
                         Button("View on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/ahmedhussainmv/usage-lens-mac")!) }
                     }
@@ -118,9 +115,9 @@ struct AboutPage: View {
             Card {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("Updates").font(.headline)
-                    Toggle("Check for updates automatically when Usage Lens opens", isOn: Binding(
-                        get: { data.autoUpdate }, set: { model.setting("auto_update", $0 ? "1" : "0") }))
-                    Text("Off by default. An update check contacts the project's download page and sends the app version.")
+                    Toggle("Check for updates automatically", isOn: Binding(
+                        get: { updates.automaticallyChecksForUpdates }, set: { updates.setAutomaticChecks($0) }))
+                    Text("Off by default. Update checks contact GitHub; your usage data stays on this Mac. Updates are verified before installation.")
                         .font(.caption).foregroundColor(.secondary)
                 }
             }

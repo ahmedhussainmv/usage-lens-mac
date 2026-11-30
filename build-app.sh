@@ -15,6 +15,9 @@ case "$arch" in
   x86_64) rust_target=x86_64-apple-darwin; swift_target=x86_64-apple-macosx12.0 ;;
   *) echo "Unsupported architecture: $arch" >&2; exit 1 ;;
 esac
+sparkle="${USAGE_LENS_SPARKLE_DIR:-}"
+if [[ -z "$sparkle" ]]; then sparkle="$(bash "$project_dir/scripts/get-sparkle.sh")"; fi
+[[ -f "$sparkle/Sparkle.framework/Sparkle" ]] || { echo "Sparkle framework missing." >&2; exit 1; }
 entitlements="$(mktemp -d)"
 trap 'rm -rf "$entitlements"' EXIT
 "$project_dir/scripts/widget-entitlements.sh" "$entitlements" "$group"
@@ -34,12 +37,15 @@ if ! /usr/bin/nm -u "$widget_build/UsageLensWidget.appex/Contents/MacOS/UsageLen
   exit 1
 fi
 widget="$app_path/Contents/PlugIns/UsageLensWidget.appex"
-mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$app_path/Contents/PlugIns"
+mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources" "$app_path/Contents/PlugIns" "$app_path/Contents/Frameworks"
 cp Info.plist "$app_path/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :UsageLensAppGroup string $group" "$app_path/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/ahmedhussainmv/usage-lens-mac/releases/latest/download/appcast-$arch.xml" "$app_path/Contents/Info.plist"
+ditto "$sparkle/Sparkle.framework" "$app_path/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$project_dir/target/swift-app-module-cache-$arch"
 xcrun swiftc -swift-version 5 -O -parse-as-library -target "$swift_target" \
   -module-cache-path "$project_dir/target/swift-app-module-cache-$arch" \
+  -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
   -import-objc-header app/UsageLensBridge.h app/*.swift \
   "target/$rust_target/release/libusage_lens_mac.a" \
   -framework SwiftUI -framework WidgetKit -framework AppKit -framework Foundation -framework CoreFoundation \

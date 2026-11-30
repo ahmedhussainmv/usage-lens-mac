@@ -53,7 +53,14 @@ else
   notary_auth=(--apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM_ID")
 fi
 
-# Sign the nested widget first, then seal the containing app.
+# Sign Sparkle's helpers before its framework, then the widget and app.
+sparkle="$app/Contents/Frameworks/Sparkle.framework"
+[[ -d "$sparkle" ]] || { echo "Sparkle framework missing from app bundle." >&2; exit 1; }
+codesign --force --options runtime --timestamp --sign "$identity" "$sparkle/Versions/B/XPCServices/Installer.xpc"
+codesign --force --options runtime --timestamp --preserve-metadata=entitlements --sign "$identity" "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+codesign --force --options runtime --timestamp --sign "$identity" "$sparkle/Versions/B/Autoupdate"
+codesign --force --options runtime --timestamp --sign "$identity" "$sparkle/Versions/B/Updater.app"
+codesign --force --options runtime --timestamp --sign "$identity" "$sparkle"
 group="${USAGE_LENS_APP_GROUP:-3DU8NHP73Z.io.github.ahmedhussainmv.usage-lens}"
 "$(dirname "$0")/widget-entitlements.sh" "$work/entitlements" "$group"
 widget="$app/Contents/PlugIns/UsageLensWidget.appex"
